@@ -18,15 +18,19 @@ See CONTEXT.md, "the GitHub repository was disabled".
 - [x] Privacy policy URL set to `https://salimhafid.com/improv-app/privacy/`
       on the pending app info (the API accepts it there; the live app info
       keeps the old link until 1.9.2 is approved).
-- [ ] **Push the workflows.** `.github/workflows/` is committed locally but
-      not on GitHub: the `gh` login lacks the `workflow` scope
-      (`gh auth refresh -h github.com -s workflow`). Until then nothing is
-      scheduled and the feeds are whatever was last pushed by hand.
-- [ ] **UCB answers only browser-like clients.** From 2026-12-21: an
-      honestly labelled request gets 403, the `chrome` profile gets 520, the
-      `safari` and `firefox` profiles get 200. With `IMPERSONATE = "chrome"`
-      UCB shows, classes and talent stay at their 2026-12-18 data. Owner's
-      decision whether to present as Safari or to ask UCB for access.
+- [x] Workflows pushed 2026-12-21 after the `gh` login was given the
+      `workflow` scope. First `update.yml` run (50867251334) succeeded:
+      UCB shows and classes refreshed from the runner, one commit, Pages
+      rebuilt. Scheduled for 04:17 and 16:17 UTC.
+- [ ] **UCB from other networks.** The `chrome` client profile works from
+      GitHub's runner but gets HTTP 520 from the owner's Mac, where only the
+      `safari` and `firefox` profiles get 200; an honestly labelled request
+      gets 403 everywhere tried. If the runner starts failing the same way,
+      that source keeps its last good data. Asking UCB for access is the
+      durable answer.
+- [ ] Talent did not refresh on the first run: a local run earlier that day
+      failed all four groups, which starts the six-hour back-off. Confirm it
+      refreshes on a later run.
 - [ ] Open Xcode once and approve the component install so simulators work.
 - [ ] Ask GitHub Support why `salimhafid/improv` was disabled.
 - [ ] Decide about `sources/annoyance.py` and ThunderTix's robots.txt.
