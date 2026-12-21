@@ -43,11 +43,14 @@ from older sections below:
   shows follow a changed showtime; signing out of UCB keeps iCloud from
   restoring the wallet on that device; the "Just posted" card and its polling
   are gone; listing links from alerts open only on the schools' own hosts.
-- **Open, owner's decision**: CloudKit's production role `_icloud`
-  has Create on `ClassAlert`, so any signed-in iCloud user running code with
-  this app's entitlement could post an alert. Don't just remove it: the
-  server key may write through that role. Give the key's user a custom role
-  first, in development.
+- **Who can post an alert** (closed 2026-12-21, development and production):
+  the default role `_icloud` no longer has Create on `ClassAlert`, so app
+  users can't write alert records. The custom role `alert-writer` (Create,
+  Read, Write on `ClassAlert`) is assigned to the user the server key writes
+  as (on that user's `Users` record in CloudKit Console, per environment).
+  Without that role the key gets `ACCESS_DENIED` and all alerts stop, so a
+  key created by a different account needs the role on its own user.
+  `_world` keeps Read: the app reads a tapped alert's record with it.
 
 ## 2026-12-21: the GitHub repository was disabled; this is the redeployment
 

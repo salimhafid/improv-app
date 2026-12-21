@@ -6,7 +6,8 @@
       21:28 UTC, for TestFlight; no version page yet.
 - [ ] **Submit 1.9.3 (37)** after 1.9.2 (36) is approved. Don't replace 1.9.2:
       it restores the feeds for installed copies.
-- [ ] Decide on the CloudKit `_icloud` Create permission (CONTEXT.md, audit).
+- [x] CloudKit: only the server key's user can create alerts (CONTEXT.md,
+      audit). Tested by writing and deleting a record in both environments.
 - [ ] On a device: a real ticket QR still scans, Add to Wallet still works,
       a real class alert arrives and opens its class.
 - [ ] Turn on Dependabot alerts for the repository.
