@@ -4,8 +4,15 @@
 
 See CONTEXT.md, "the GitHub repository was disabled".
 
-- [ ] CloudKit server-to-server key for this repository's Actions secrets
-      (class alerts are off until then).
+- [x] **CloudKit key replaced 2026-12-21.** New server-to-server key
+      "improv-app-updates" registered in CloudKit Console for development
+      and production (one key pair; private key at
+      `~/.cloudkit/improv_s2s_key.pem` on the owner's Mac and in this
+      repository's Actions secrets). `watcher.py --test` wrote to
+      development (its `__test__` record could not be deleted) and the
+      read-only diagnostic read production. Run 50868175773 baselined all 11
+      schools silently; alerts start with the next new class. The old key
+      "class-watch" is still registered and can be removed in the Console.
 - [x] **1.9.2 (36) submitted for review** 2026-12-21 at 18:09:35 UTC: version
       `7b770ef0-6dd6-4405-87d4-435862fda6eb`, build
       `347204b2-e2cf-45bc-afbd-a18d16f8e69d`, submission
@@ -28,9 +35,11 @@ See CONTEXT.md, "the GitHub repository was disabled".
       gets 403 everywhere tried. If the runner starts failing the same way,
       that source keeps its last good data. Asking UCB for access is the
       durable answer.
-- [ ] Talent did not refresh on the first run: a local run earlier that day
-      failed all four groups, which starts the six-hour back-off. Confirm it
-      refreshes on a later run.
+- [x] Talent refreshed on run 50868175773 (all four groups) once the
+      back-off stamp left by a failed local run was cleared. Running
+      `publish_static.py` from the owner's Mac fails UCB with HTTP 520 and
+      writes that back-off into `docs/talent.json`: don't commit feeds built
+      there.
 - [ ] Open Xcode once and approve the component install so simulators work.
 - [ ] Ask GitHub Support why `salimhafid/improv` was disabled.
 - [ ] Decide about `sources/annoyance.py` and ThunderTix's robots.txt.
