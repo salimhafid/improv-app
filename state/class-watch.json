@@ -1,19 +1,4 @@
 {
- "_pending_alerts": [
-  {
-   "categories": [
-    "all"
-   ],
-   "category": "all",
-   "classIDs": "second_city/47024",
-   "count": 1,
-   "pushBody": "Writing 1 (Lime)\nWriting",
-   "pushTitle": "New class at The Second City",
-   "recordName": "alert-9c13bf9bc0736dd297a0b516e0280e85",
-   "school": "second_city",
-   "url": "https://www.secondcity.com/classes/chicago/writing/comedy-writing-1-chi"
-  }
- ],
  "annoyance": {
   "ids": [
    "annoyance/ap1-mondays-with-jillian-mueller-t127",
@@ -60,7 +45,7 @@
    "annoyance/variety-alternative-comedy-saturdays-with-danny-wightkin-t127",
    "annoyance/workshop-drop-in-improv-classes"
   ],
-  "updated": "2026-12-21T21:18:29.116839+00:00"
+  "updated": "2026-12-21T21:25:21.210463+00:00"
  },
  "brooklyn_cc": {
   "ids": [
@@ -119,7 +104,7 @@
    "brooklyn_cc/20506",
    "brooklyn_cc/20544"
   ],
-  "updated": "2026-12-21T21:18:29.116839+00:00"
+  "updated": "2026-12-21T21:25:21.210463+00:00"
  },
  "io_chicago": {
   "ids": [
@@ -182,14 +167,14 @@
    "io_chicago/winter-one-week-intensive-2027",
    "io_chicago/workshop-playing-with-your-body-with-mike-geraghty"
   ],
-  "updated": "2026-12-21T21:18:29.116839+00:00"
+  "updated": "2026-12-21T21:25:21.210463+00:00"
  },
  "logan_square": {
   "ids": [
    "logan_square/lsi-level-1-winter-intensive-2027",
    "logan_square/smallprov-workshop-with-kennedy-baldwin"
   ],
-  "updated": "2026-12-21T21:18:29.116839+00:00"
+  "updated": "2026-12-21T21:25:21.210463+00:00"
  },
  "magnet": {
   "ids": [
@@ -246,7 +231,7 @@
    "magnet/12106",
    "magnet/12109"
   ],
-  "updated": "2026-12-21T21:18:29.116839+00:00"
+  "updated": "2026-12-21T21:25:21.210463+00:00"
  },
  "second_city": {
   "gone": {
@@ -384,7 +369,7 @@
    "second_city/47024"
   ],
   "new_at": "2026-12-21T21:18:29.116839+00:00",
-  "updated": "2026-12-21T21:18:29.116839+00:00"
+  "updated": "2026-12-21T21:25:21.210463+00:00"
  },
  "ucb_la": {
   "ids": [
@@ -471,7 +456,7 @@
    "section-writing-for-animated-television-atv-016",
    "section-writing-for-animated-television-atv-017"
   ],
-  "updated": "2026-12-21T21:18:11.300084+00:00"
+  "updated": "2026-12-21T21:25:07.450393+00:00"
  },
  "ucb_ny": {
   "ids": [
@@ -564,7 +549,7 @@
    "section-tell-more-stories-you-love-to-tell-mstory-001",
    "section-write-to-shoot-writing-the-short-film-script-youll-actually-make-wts-4"
   ],
-  "updated": "2026-12-21T21:18:11.300084+00:00"
+  "updated": "2026-12-21T21:25:07.450393+00:00"
  },
  "ucb_online": {
   "ids": [
@@ -589,7 +574,7 @@
    "section-online-sketch-101-os101-120",
    "section-online-sketch-201-os201-036"
   ],
-  "updated": "2026-12-21T21:18:11.300084+00:00"
+  "updated": "2026-12-21T21:25:07.450393+00:00"
  },
  "wgis_la": {
   "ids": [
@@ -621,12 +606,12 @@
    "wgis_la/1958",
    "wgis_la/1965"
   ],
-  "updated": "2026-12-21T21:18:29.116839+00:00"
+  "updated": "2026-12-21T21:25:21.210463+00:00"
  },
  "wgis_ny": {
   "ids": [
    "wgis_ny/1925"
   ],
-  "updated": "2026-12-21T21:18:29.116839+00:00"
+  "updated": "2026-12-21T21:25:21.210463+00:00"
  }
 }
