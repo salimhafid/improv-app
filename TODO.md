@@ -6,8 +6,28 @@ See CONTEXT.md, "the GitHub repository was disabled".
 
 - [ ] CloudKit server-to-server key for this repository's Actions secrets
       (class alerts are off until then).
-- [ ] App Store Connect: privacy policy URL →
-      `https://salimhafid.com/improv-app/privacy/` (web-only field).
+- [x] **1.9.2 (36) submitted for review** 2026-12-21 at 18:09:35 UTC: version
+      `7b770ef0-6dd6-4405-87d4-435862fda6eb`, build
+      `347204b2-e2cf-45bc-afbd-a18d16f8e69d`, submission
+      `314cd927-99cc-4d8b-b4bc-54385947e019` (WAITING_FOR_REVIEW, automatic
+      release after approval). Not run in a simulator first: Xcode 27.3
+      needed its first-launch components installed (admin password). The
+      app's feed code was instead compiled for macOS and loaded all three
+      feeds and app-config.json from the live address. Next app change must
+      bump past 36.
+- [x] Privacy policy URL set to `https://salimhafid.com/improv-app/privacy/`
+      on the pending app info (the API accepts it there; the live app info
+      keeps the old link until 1.9.2 is approved).
+- [ ] **Push the workflows.** `.github/workflows/` is committed locally but
+      not on GitHub: the `gh` login lacks the `workflow` scope
+      (`gh auth refresh -h github.com -s workflow`). Until then nothing is
+      scheduled and the feeds are whatever was last pushed by hand.
+- [ ] **UCB answers only browser-like clients.** From 2026-12-21: an
+      honestly labelled request gets 403, the `chrome` profile gets 520, the
+      `safari` and `firefox` profiles get 200. With `IMPERSONATE = "chrome"`
+      UCB shows, classes and talent stay at their 2026-12-18 data. Owner's
+      decision whether to present as Safari or to ask UCB for access.
+- [ ] Open Xcode once and approve the component install so simulators work.
 - [ ] Ask GitHub Support why `salimhafid/improv` was disabled.
 - [ ] Decide about `sources/annoyance.py` and ThunderTix's robots.txt.
 
