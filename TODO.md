@@ -2,6 +2,8 @@
 
 ## App 1.9.3 and the audit (2026-12-21)
 
+- [x] 1.9.3 (37) archived and uploaded to App Store Connect 2026-12-21
+      21:28 UTC, for TestFlight; no version page yet.
 - [ ] **Submit 1.9.3 (37)** after 1.9.2 (36) is approved. Don't replace 1.9.2:
       it restores the feeds for installed copies.
 - [ ] Decide on the CloudKit `_icloud` Create permission (CONTEXT.md, audit).
