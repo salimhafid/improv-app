@@ -22,9 +22,10 @@ from older sections below:
   checked in development) and no second push. Only the two send steps see the
   CloudKit key. Ids that leave a listing stay known for 60 days (`gone`).
 - **Cadence**: shows 24 h, classes 12 h, both with 6 h of grace (capped at
-  half the interval), so GitHub's variable delay can't skip a day.
+  half the interval), so GitHub's variable delay can't skip a day. A source
+  with nothing published is tried on every run unless it is `may_be_empty`.
 - **`docs/shows-v2.json`** (`shows_v2.py`): each production's text once, its
-  performances pointing at it; about 111 KB gzipped against 449 KB. The app
+  performances pointing at it; about 158 KB gzipped against 514 KB. The app
   reads it from 1.9.3 and falls back to `shows.json`, which older versions
   and the pipeline's own carry-over still need.
 - **Source registry options** (`sources/__init__.py`): `detail_version`

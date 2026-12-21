@@ -110,6 +110,8 @@ def run_sources(
         early = min(grace, interval // 2)
         due = force or last is None or (now - last).total_seconds() >= interval - early
         carried = _filter_carried(previous_items.get(sid, []), keep, today, log, label, sid)
+        if not carried and not src.get("may_be_empty"):
+            due = True    # nothing published: don't wait a day to look again
 
         def carry(*, stale: bool, error: str | None) -> None:
             all_items.extend(carried)

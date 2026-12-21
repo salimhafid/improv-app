@@ -5,6 +5,7 @@ Classes: the same box office, which the school's class pages embed since the
 Squarespace class-registration store was emptied (Nov 2026)."""
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -12,10 +13,12 @@ from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
-from common import (block_text, clean, fetch_json, local_today, make_class, make_show, no_surrogates,
-                    safe_url, strip_html)
+from common import (Challenged, block_text, clean, fetch_json, local_today, make_class, make_show,
+                    no_surrogates, safe_url, strip_html)
 
 from . import crowdwork
+
+log = logging.getLogger("ucb.brooklyn_cc")
 
 URL = "https://www.brooklyncc.com/show-schedule?format=json"
 BASE = "https://www.brooklyncc.com"
@@ -39,7 +42,14 @@ def fetch(today: date | None = None) -> list[dict]:
     """Squarespace's upcoming shows, else Crowdwork's: one or the other, since
     both would list the same show twice."""
     today = today or local_today("New York")
-    data = fetch_json(URL)
+    try:
+        data = fetch_json(URL)
+    except Challenged:
+        raise
+    except RuntimeError as e:
+        # Since December 2026 the address answers with an ordinary page.
+        log.info("brooklyn_cc: no Squarespace event list (%s); reading Crowdwork", e)
+        data = None
     known_shape = isinstance(data, dict) and ("upcoming" in data or "items" in data)
     shows = [s for s in _squarespace_shows(data) if _is_upcoming(s, today)] if known_shape else []
     if not shows:

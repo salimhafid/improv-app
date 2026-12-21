@@ -787,11 +787,19 @@ class ClassCadenceTests(unittest.TestCase):
     def test_other_schools_are_due_on_every_scheduled_run(self):
         for minutes, due in ((11 * 60, True), (30, False)):
             fetch = Mock(return_value=[])
-            aggregation.run_sources([_src("magnet", fetch)], previous_items={},
+            aggregation.run_sources([_src("magnet", fetch)], previous_items={"magnet": [{"id": "magnet/1"}]},
                                     prev_scraped={"magnet": (NOW - timedelta(minutes=minutes)).isoformat()}, now=NOW,
                                     intervals={}, default_interval=classes_mod._DEFAULT_CLASS_INTERVAL,
                                     grace=classes_mod._GRACE, keep=classes_mod._is_upcoming)
             self.assertEqual(fetch.called, due, minutes)
+
+    def test_a_source_with_nothing_published_is_looked_at_on_every_run(self):
+        for may_be_empty, due in ((False, True), (True, False)):
+            fetch = Mock(return_value=[])
+            src = dict(_src("brooklyn_cc", fetch), may_be_empty=may_be_empty)
+            aggregation.run_sources([src], previous_items={}, prev_scraped={"brooklyn_cc": NOW.isoformat()}, now=NOW,
+                                    intervals={}, default_interval=24 * 3600, grace=6 * 3600, keep=lambda x, t: True)
+            self.assertEqual(fetch.called, due, may_be_empty)
 
 
 if __name__ == "__main__":

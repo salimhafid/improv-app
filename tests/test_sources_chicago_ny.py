@@ -487,6 +487,16 @@ class BrooklynCCShowTests(unittest.TestCase):
             self.assertEqual(len(self._fetch(response, [_cw_row("Doomscroll")])), 1)
         self.assertEqual(self._fetch({"upcoming": []}, []), [], "an empty list is an answer")
 
+    def test_a_schedule_that_is_no_longer_data_falls_back_but_a_refusal_does_not(self):
+        rows = Mock(return_value=[_cw_row("Doomscroll")])
+        with patch.object(brooklyn_cc.crowdwork, "fetch_shows", rows):
+            with patch.object(brooklyn_cc, "fetch_json", side_effect=RuntimeError("non-JSON body")):
+                self.assertEqual([s["title"] for s in brooklyn_cc.fetch(date(2026, 9, 7))], ["Doomscroll"])
+            with patch.object(brooklyn_cc, "fetch_json", side_effect=Challenged("refused")):
+                with self.assertRaises(Challenged):
+                    brooklyn_cc.fetch(date(2026, 9, 7))
+        rows.assert_called_once()
+
     def test_closure_notices_skipped_and_rooms_are_venues(self):
         items = [
             {"title": "No Shows - Labor Day Weekend", "startDate": _ny_ms(2026, 9, 4, 19),
