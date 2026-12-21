@@ -3,9 +3,12 @@
 ## App 1.9.3 and the audit (2026-12-21)
 
 - [x] 1.9.3 (37) archived and uploaded to App Store Connect 2026-12-21
-      21:28 UTC, for TestFlight; no version page yet.
-- [ ] **Submit 1.9.3 (37)** after 1.9.2 (36) is approved. Don't replace 1.9.2:
-      it restores the feeds for installed copies.
+      21:28 UTC, for TestFlight.
+- [x] **1.9.3 (37) submitted for review** 2026-12-21 at 23:52:39 UTC, after
+      1.9.2 (36) was approved: version
+      `cf783df3-e35b-4822-9e87-ba5f3911b94c`, build
+      `62d28e96-3010-40d4-986b-ded195b00273`, submission
+      `504c5c3c-4046-43b4-8f6d-c21bcc20ead1`.
 - [x] CloudKit: only the server key's user can create alerts (CONTEXT.md,
       audit). Tested by writing and deleting a record in both environments.
 - [ ] On a device: a real ticket QR still scans, Add to Wallet still works,
