@@ -1,0 +1,1 @@
+Tapping a notification no longer closes the app. New classes show up in the Classes tab right after their alert. Opening a school or subject in Classes keeps it on screen. UCB sign-in is remembered wherever you log in. WGIS classes and sold-out status update hourly.

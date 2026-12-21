@@ -1,0 +1,1 @@
+Signing in to UCB works again after UCB redesigned its account pages: the sign-in screen closes once you are logged in, and the app stays signed in. Reserved student tickets show their show name, date and time again, and a show you already hold a student ticket for is marked as reserved.

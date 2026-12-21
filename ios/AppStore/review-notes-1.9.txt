@@ -1,0 +1,40 @@
+Version 1.9 adds instructor alerts to the existing Class Alerts purchase: in Classes, tap the bell, and under Instructors add a teacher's name to be notified when that person teaches a newly posted class at any school. It needs the same one-time Class Alerts purchase as the other alert switches and adds no new purchase. This version also includes the 1.8.3 fixes (a crash when a notification was tapped, newly posted classes appearing sooner, Classes list scrolling, UCB sign-in persistence).
+
+Improv is a listings guide for live comedy theaters. All show/class data is
+publicly available information (titles, dates, venues, descriptions) that our
+GitHub Actions workflow scrapes from the theaters' public calendars and
+publishes as static JSON files; the app downloads those files. "Get Tickets" /
+"Register" open each theater's own website in an in-app browser, and all
+ticket and class purchases happen there.
+
+IN-APP PURCHASE (introduced in 1.8): "new classes posted" alerts are now unlocked by
+a one-time, non-consumable in-app purchase, "Class Alerts" (USD 9.99, product
+ID com.salimhafid.UCBShows.classalerts). It is the app's only purchase;
+everything else stays free. To find it: open the Classes tab and tap the bell
+in the toolbar. The Class Alerts sheet opens with the "Unlock for <price>" and
+"Restore Purchase" buttons at the top; the alert switches below stay visible
+but disabled until the purchase completes. After buying, Class Alerts switch
+on and the app asks for notification permission.
+
+People who installed Improv before version 1.8 keep Class Alerts free: the
+app reads AppTransaction.originalAppVersion and compares it with the first
+paid build, in the production App Store environment only. Sandbox installs,
+App Review's included, are never treated as earlier users, so the purchase
+always appears during review.
+
+No account is required to use the app, and every core feature (shows,
+classes, saving, reminders, filters, search) works without signing in. An
+OPTIONAL sign-in to an existing UCB (Upright Citizens Brigade) account, on
+UCB's own web page inside the app, lets current UCB students reserve free
+student tickets and see their ticket QR codes (Tickets tab, and optionally
+Apple Wallet). Reservations are free; UCB takes no payment through the app.
+The reservation flow is only available to enrolled UCB students, so it
+requires a real UCB student account; the rest of the app is fully reviewable
+without one.
+
+Calendar access is write-only and only used when the user taps "Add to
+Calendar". Notifications: local reminders for saved shows/tickets, plus the
+optional "new classes posted" alerts (the purchase above), delivered as
+CloudKit push notifications the user opts into (Classes tab -> bell). The app
+uses no location services; a Wallet pass carries the theater's location so
+Wallet can surface it nearby.

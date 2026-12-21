@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Local state / scratch output (never committed)
+state-branch/
+probe-out/
+docs/*.tmp
+
+# macOS
+.DS_Store
+
+# Xcode
+ios/UCBShows.xcodeproj/xcuserdata/
+ios/UCBShows.xcodeproj/project.xcworkspace/xcuserdata/
+DerivedData/
+build/
+
+# Wallet pass signing credentials (device-local, never committed)
+ios/UCBShows/PassSigning/pass_cert.pem
+ios/UCBShows/PassSigning/pass_key.pem

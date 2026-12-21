@@ -1,0 +1,1 @@
+Class Alerts can now follow instructors: add a name and get an alert when that person teaches a newly posted class at any school in any city. WGIS classes are now checked every few minutes, like UCB.
