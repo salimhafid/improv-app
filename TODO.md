@@ -40,7 +40,12 @@ See CONTEXT.md, "the GitHub repository was disabled".
       `publish_static.py` from the owner's Mac fails UCB with HTTP 520 and
       writes that back-off into `docs/talent.json`: don't commit feeds built
       there.
-- [ ] Open Xcode once and approve the component install so simulators work.
+- [x] Xcode's components were installed by the owner on 2026-12-21, and
+      1.9.2 (36) was then run from a fresh install on an iPhone 13 mini
+      simulator (iOS 27.0): Shows and Classes loaded from
+      `https://salimhafid.com/improv-app/` with no saved data to fall back
+      on. The talent directory screen was not opened there.
+- [x] Talent roster refreshes monthly (`_ROSTER_INTERVAL`, owner's choice).
 - [ ] Ask GitHub Support why `salimhafid/improv` was disabled.
 - [ ] Decide about `sources/annoyance.py` and ThunderTix's robots.txt.
 
