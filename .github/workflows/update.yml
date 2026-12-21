@@ -1,0 +1,77 @@
+name: Update feeds
+
+# One ordinary scheduled job, twice a day. It checks the class listings for
+# new classes (sending the app's class alerts), rebuilds the three feeds in
+# docs/, and commits them once. GitHub Pages serves docs/ to the app.
+#
+# Deliberately nothing more: no job that loops or re-dispatches itself, no
+# state branch, no extra crons. The repository this replaced was disabled by
+# GitHub for exactly that kind of use.
+on:
+  schedule:
+    - cron: "17 4,16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-feeds
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # New classes become CloudKit records, which reach phones as pushes.
+      # Runs before the feeds are built so a class is in the feed this same
+      # run publishes. Skipped until the CloudKit key is configured: without
+      # it every detection would be parked and sent in one burst later. The
+      # first run with no state file records what exists and alerts nothing.
+      - name: Check for new classes
+        env:
+          WATCH_STATE: state/class-watch.json
+          CLOUDKIT_CONTAINER: iCloud.com.salimhafid.UCBShows
+          CLOUDKIT_KEY_ID: ${{ secrets.CLOUDKIT_KEY_ID }}
+          CLOUDKIT_KEY_ID_PROD: ${{ secrets.CLOUDKIT_KEY_ID_PROD }}
+          CLOUDKIT_PRIVATE_KEY: ${{ secrets.CLOUDKIT_PRIVATE_KEY }}
+        run: |
+          if [ -z "$CLOUDKIT_PRIVATE_KEY" ] || [ -z "${CLOUDKIT_KEY_ID}${CLOUDKIT_KEY_ID_PROD}" ]; then
+            echo "::warning::CloudKit key not configured; class alerts are off"
+            exit 0
+          fi
+          python watcher.py --ucb --all \
+            || echo "::warning::class check reported a problem (exit $?); see the log above"
+
+      - name: Build the feeds into docs/
+        env:
+          LOCAL_STORE_DIR: docs
+        run: |
+          if [ -s state/class-watch.json ]; then export WATCH_STATE_FILE=state/class-watch.json; fi
+          python publish_static.py
+
+      - name: Commit
+        run: |
+          git config user.name "improv-feed-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add docs/shows.json docs/classes.json docs/talent.json
+          [ -f state/class-watch.json ] && git add state/class-watch.json
+          if git diff --cached --quiet; then
+            echo "nothing changed"
+          else
+            git commit -m "Update feeds"
+            git push || { git pull --rebase -X theirs origin main && git push; }
+          fi
+
+      - name: Check that UCB refreshed
+        run: python tools/check_ucb_feeds.py docs
