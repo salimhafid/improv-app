@@ -7,7 +7,7 @@ See CONTEXT.md, "the GitHub repository was disabled".
 - [ ] CloudKit server-to-server key for this repository's Actions secrets
       (class alerts are off until then).
 - [ ] App Store Connect: privacy policy URL →
-      `https://mabbles.org/improv-app/privacy/` (web-only field).
+      `https://salimhafid.com/improv-app/privacy/` (web-only field).
 - [ ] Ask GitHub Support why `salimhafid/improv` was disabled.
 - [ ] Decide about `sources/annoyance.py` and ThunderTix's robots.txt.
 

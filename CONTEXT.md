@@ -28,8 +28,8 @@ the old deployment and is history.**
     --all`, state in `state/class-watch.json` on `main`), builds the feeds
     into `docs/`, and makes one commit. Nothing loops, nothing dispatches
     another run, there is no state branch.
-  - `docs/` is served by **GitHub Pages** at `https://mabbles.org/improv-app/`
-    (the account's Pages domain). The app reads `FeedHost.base` in
+  - `docs/` is served by **GitHub Pages** at `https://salimhafid.com/improv-app/`
+    (the account's GitHub Pages domain). The app reads `FeedHost.base` in
     `ios/UCBShows/Services/FeedService.swift` — an address on the owner's
     domain, so the files can move hosts without another stranded release.
     The privacy policy is `docs/privacy.md` → `/improv-app/privacy/`.

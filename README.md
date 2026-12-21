@@ -14,7 +14,7 @@ who installed earlier); everything else stays free.
 
 > **Deployment as of 2026-12-21:** one GitHub Actions run twice a day builds
 > the feeds into `docs/`, which GitHub Pages serves at
-> `https://mabbles.org/improv-app/`. Class alerts are checked in the same
+> `https://salimhafid.com/improv-app/`. Class alerts are checked in the same
 > run. The diagram below describes the earlier, more frequent setup; see
 > CONTEXT.md, "the GitHub repository was disabled".
 

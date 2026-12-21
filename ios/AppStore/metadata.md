@@ -85,7 +85,7 @@ improv,comedy,ucb,standup,sketch,shows,tonight,magnet,annoyance,theater,tickets,
 ## URLs (as live in App Store Connect, confirmed 2026-09-07)
 - Support URL: `https://mabbles.org/improv/` (landing page)
 - Marketing URL: `https://mabbles.org/improv/`
-- Privacy Policy URL: `https://mabbles.org/improv-app/privacy/`
+- Privacy Policy URL: `https://salimhafid.com/improv-app/privacy/`
 
 ## App Privacy questionnaire
 - We collect nothing on any server of ours: no analytics, ads, or tracking

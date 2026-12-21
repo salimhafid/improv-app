@@ -183,7 +183,7 @@ final class FeedLoader<Payload: Decodable & Sendable> {
 /// (Through 1.9.1 the app read raw.githubusercontent.com directly; when that
 /// repository was disabled, every installed copy lost its feeds.)
 enum FeedHost {
-    static let base = URL(string: "https://mabbles.org/improv-app/")!
+    static let base = URL(string: "https://salimhafid.com/improv-app/")!
     static func file(_ name: String) -> URL { base.appendingPathComponent(name) }
 }
 
