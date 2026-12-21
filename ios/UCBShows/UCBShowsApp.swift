@@ -42,7 +42,7 @@ struct UCBShowsApp: App {
         // settings/tickets, so every store below must read AFTER this.
         CloudSync.bootstrap()
         // Generous persistent cache so poster images load instantly on relaunch
-        // (AsyncImage uses URLSession.shared → URLCache.shared).
+        // (PosterPipeline uses URLSession.shared → URLCache.shared).
         URLCache.shared = URLCache(memoryCapacity: 32 * 1024 * 1024,
                                    diskCapacity: 256 * 1024 * 1024)
         // Must be set BEFORE launch finishes or a notification tap that
@@ -86,6 +86,8 @@ struct UCBShowsApp: App {
                     // one reminder per show". The feed usually lands later, so
                     // `onChange` below closes the join from the other side.
                     tickets.shows = store
+                    // The same feed keeps hearted shows' times current.
+                    going.refresh(from: store.allShows)
                     notifications.onOpen = { id in
                         app.openTicketID = id
                         app.activeTab = 1
@@ -95,14 +97,7 @@ struct UCBShowsApp: App {
                         app.activeTab = 1
                     }
                     notifications.onForegroundClassAlert = {
-                        // The push beats the feed publish it triggers by up
-                        // to a minute, so look now and twice more.
-                        Task {
-                            for delay in [0, 30, 60] {
-                                try? await Task.sleep(for: .seconds(delay))
-                                await classesStore.refresh(uncached: true)
-                            }
-                        }
+                        classesStore.followPublish()
                     }
                     notifications.onClassAlert = { tap in
                         app.activeTab = 2
@@ -136,8 +131,7 @@ struct UCBShowsApp: App {
                     if let ids = env["UITEST_CLASS_ALERT_IDS"] {
                         app.activeTab = 2
                         app.classAlertTarget = ClassAlertTarget(school: env["UITEST_CLASS_ALERT_SCHOOL"])
-                            .resolved(school: nil, classIDs: ids, pushBody: nil,
-                                      url: env["UITEST_CLASS_ALERT_URL"], alertedAt: Date())
+                            .resolved(school: nil, classIDs: ids, url: env["UITEST_CLASS_ALERT_URL"])
                     }
                     #endif
                     // The class-alert purchase gate, wired before arming so the
@@ -179,6 +173,7 @@ struct UCBShowsApp: App {
                 }
                 // Same-count feed updates can resolve previously unmatched tickets.
                 .onChange(of: store.feedVersion) { _, _ in
+                    going.refresh(from: store.allShows)
                     tickets.backfillShowJoins()
                 }
                 // Periodic ticket/QR refresh: every foreground (throttled to

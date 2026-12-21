@@ -1,0 +1,1 @@
+Saved shows now follow changed showtimes, and their reminders move with them. Tapping an alert about several new classes opens that school's classes, even when it's outside the cities you follow. A ticket reminder opens your ticket right away. Performer photos and class search use less memory.

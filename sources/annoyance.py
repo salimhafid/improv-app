@@ -4,9 +4,11 @@ Primary source: ThunderTix's own calendar-feed endpoint
 (/reports/calendar?start=<epoch>&end=<epoch>) — the JSON the theatre's
 show-calendar widget renders from. One request returns every public
 performance in the window (~215 across ~54 productions for two months),
-including per-performance sold-out state and a poster. Descriptions and
-higher-quality art are enriched once per production from the event page's
-schema.org JSON-LD (politely: ThunderTix 429s at ~8 concurrent requests).
+including per-performance sold-out state and a poster. Descriptions,
+higher-quality art and the free flag come from each production's event page
+(schema.org JSON-LD) through scraper.py's detail cache: a page is read once,
+by `detail_workers` at a time (ThunderTix 429s at ~8 concurrent requests),
+and the first refusal leaves the rest for the next run.
 
 A calendar failure raises so the aggregator carries last-good data — there
 used to be a ~1-week JSON-LD fallback here, but replacing 180 carried days
@@ -16,7 +18,6 @@ from __future__ import annotations
 
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 from dateutil import parser as dateparser
@@ -27,22 +28,12 @@ from . import crowdwork
 TT = "https://theannoyance.thundertix.com"
 
 _HORIZON_DAYS = 180  # the calendar endpoint serves ~6 months in one request;
-                     # covers announced holiday runs (one meta fetch per
-                     # production keeps the request count modest)
-_WORKERS = 3         # ThunderTix rate-limits aggressively (429s at ~8 concurrent)
+                     # covers announced holiday runs
 
 # Classes live on Crowdwork (the ThunderTix calendar is shows-only).
 CLASSES_SLUG = "annoyancetrial"
-# Matches the JSON-LD location name, so a production whose meta fetch failed
-# doesn't publish under a second venue label.
+# The location name in the event pages' JSON-LD.
 DEFAULT_VENUE = "Annoyance Theatre"
-
-
-def _excerpt(text: str, limit: int = 240) -> str:
-    """First `limit` chars of the description, cut at a word boundary."""
-    if len(text) <= limit:
-        return text
-    return text[:limit].rsplit(" ", 1)[0]
 
 
 def fetch_classes() -> list[dict]:
@@ -66,33 +57,22 @@ def _event_ld(html: str) -> dict | None:
     return None
 
 
-def _event_meta(eid: int) -> dict:
-    """Description / image / venue / free flag from a production's event page.
-    Best-effort by design: ANY failure (fetch or JSON-LD shape drift — offers
-    can be a list, location a list, etc.) costs only this production's
-    metadata, which self-heals on the next daily run."""
-    try:
-        ev = _event_ld(fetch_html(f"{TT}/events/{eid}"))
-        if not ev:
-            return {}
-        img = ev.get("image")
-        if isinstance(img, list):
-            img = img[0] if img else None
-        offers = ev.get("offers") or {}
-        if isinstance(offers, list):
-            offers = offers[0] if offers and isinstance(offers[0], dict) else {}
-        location = ev.get("location") or {}
-        if isinstance(location, list):
-            location = location[0] if location and isinstance(location[0], dict) else {}
-        return {
-            "image": safe_url(img) if isinstance(img, str) else None,
-            "venue": clean(location.get("name")),
-            "description": strip_html(ev.get("description")),
-            "is_free": bool(ev.get("isAccessibleForFree"))
-                       or str(offers.get("lowPrice")) in ("0", "0.0", "0.00"),
-        }
-    except Exception:  # noqa: BLE001 - metadata must never sink the source
-        return {}
+def detail(url: str) -> tuple[str, str, str | None, list[dict], bool] | None:
+    """A production's event page → (description, cast, image, structured cast,
+    free flag); it publishes no cast. A failed fetch raises, and a page
+    without an Event block gives None, so neither is cached as empty."""
+    ev = _event_ld(fetch_html(url))
+    if not ev:
+        return None
+    img = ev.get("image")
+    if isinstance(img, list):
+        img = img[0] if img else None
+    offers = ev.get("offers") or {}
+    if isinstance(offers, list):
+        offers = offers[0] if offers else {}
+    low_price = offers.get("lowPrice") if isinstance(offers, dict) else None
+    is_free = bool(ev.get("isAccessibleForFree")) or str(low_price) in ("0", "0.0", "0.00")
+    return strip_html(ev.get("description")), "", safe_url(img) or None, [], is_free
 
 
 def fetch(today: date | None = None) -> list[dict]:
@@ -113,11 +93,6 @@ def fetch(today: date | None = None) -> list[dict]:
         # endpoint changed shape. Raise so last-good data carries.
         raise RuntimeError("annoyance: calendar endpoint returned no public performances")
 
-    # One metadata fetch per production (not per performance), politely.
-    event_ids = sorted({p["event_id"] for p in performances}, key=str)  # ids may mix int/str
-    with ThreadPoolExecutor(max_workers=_WORKERS) as ex:
-        metas = dict(zip(event_ids, ex.map(_event_meta, event_ids)))
-
     shows: list[dict] = []
     seen: set[str] = set()
     for p in performances:
@@ -135,11 +110,6 @@ def fetch(today: date | None = None) -> list[dict]:
         title = clean(p.get("longTitle") or p.get("title"))
         if not title:
             continue
-        meta = metas.get(eid) or {}
-        picture = p.get("picture")
-        image = meta.get("image") or (safe_url(picture) if isinstance(picture, str) else "") or None
-        description = meta.get("description", "")
-        venue = meta.get("venue") or DEFAULT_VENUE
         shows.append(make_show(
             title=title,
             url=f"{TT}/events/{eid}",
@@ -147,13 +117,10 @@ def fetch(today: date | None = None) -> list[dict]:
             date_raw=dt.strftime("%A, %B %-d @ %-I:%M %p"),
             start=dt.isoformat(),
             has_time=True,
-            venue=venue,
-            venues=[venue],
+            venue=DEFAULT_VENUE,
+            venues=[DEFAULT_VENUE],
             comedy_types=[],
-            image=image,
-            description=description,
-            excerpt=_excerpt(description),
-            is_free=bool(meta.get("is_free")),
+            image=safe_url(p.get("picture")) or None,
             source="annoyance",
             org="The Annoyance",
             city="Chicago",

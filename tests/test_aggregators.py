@@ -16,7 +16,7 @@ import aggregation
 import classes as classes_mod
 import scraper
 import storage
-from common import make_class, make_show
+from common import Challenged, make_class, make_show
 
 NOW = datetime(2026, 7, 22, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -187,6 +187,70 @@ class ScraperAggregateTests(AggregatorHarness):
         self.assertEqual(payload["shows"][0]["description"], "cached desc")
         self.assertTrue(payload["shows"][0]["detail_done"])
 
+    def _run_source(self, detail, *, now=NOW, titles=("Known",), **registry):
+        fetch = lambda: [_show("a", t, "2026-07-29T20:00:00") for t in titles]
+        with patch.object(scraper, "SOURCES", [{**_src("a", fetch, detail=detail), **registry}]):
+            payload = scraper.aggregate(now=now)
+        storage.save_payload(payload)
+        return payload["shows"]
+
+    def test_a_raised_detail_version_refetches_old_rows_once(self):
+        self._run_source(lambda u: ("old copy", "", None, []))
+        broken = Mock(side_effect=RuntimeError("503"))
+        (show,) = self._run_source(broken, now=NOW + timedelta(days=1), detail_version=1)
+        self.assertEqual(show["description"], "old copy", "kept while the refetch fails")
+        self.assertNotIn("detail_done", show)
+        detail = Mock(return_value=("copy", "", None, []))      # still no image: final all the same
+        for day in (2, 3):
+            (show,) = self._run_source(detail, now=NOW + timedelta(days=day), detail_version=1)
+        detail.assert_called_once()
+        self.assertEqual((show["description"], show["detail_done"], show["detail_v"]), ("copy", True, 1))
+
+    def test_annoyance_style_details_converge_and_keep_the_free_flag(self):
+        registry = {"detail_overrides": ("image", "is_free"), "detail_workers": 1}
+        page = ("copy", "", "https://x.test/a.jpg", [], True)
+        self._run_source(Mock(side_effect=[page, Challenged("429")]), titles=("A", "B", "C"), **registry)
+        rest = Mock(return_value=page)
+        shows = self._run_source(rest, titles=("A", "B", "C"), now=NOW + timedelta(days=1), **registry)
+        self.assertEqual([c.args[0] for c in rest.call_args_list], ["https://x.test/B", "https://x.test/C"])
+        self.assertTrue(all(s["is_free"] and s["description"] == "copy" for s in shows))
+
+    def test_late_scheduled_runs_do_not_skip_a_day(self):
+        for gap, due in ((timedelta(hours=22, minutes=55), True), (timedelta(hours=12), False)):
+            storage.save_payload({})
+            fetch = Mock(return_value=[_show("a", "S", "2026-07-29T20:00:00")])
+            with patch.object(scraper, "SOURCES", [_src("a", fetch)]):
+                storage.save_payload(scraper.aggregate(now=NOW))
+                scraper.aggregate(now=NOW + gap)
+            self.assertEqual(fetch.call_count, 2 if due else 1, gap)
+
+    def test_long_descriptions_are_capped_from_listing_and_page(self):
+        long, longest_today = "word " * 2000, "x" * 2964
+        listing = {**_show("a", "L", "2026-07-25T20:00:00"), "description": long}
+        exact = {**_show("a", "E", "2026-07-25T20:00:00"), "description": longest_today, "url": ""}
+        paged = _show("a", "P", "2026-07-25T20:00:00")
+        with patch.object(scraper, "SOURCES", [_src("a", lambda: [listing, exact, paged],
+                                                    detail=lambda u: (long, "", None, []))]):
+            shows = {s["title"]: s["description"] for s in scraper.aggregate(now=NOW)["shows"]}
+        for title in "LP":
+            self.assertLessEqual(len(shows[title]), 4000)
+            self.assertTrue(shows[title].endswith("word…"))
+        self.assertEqual(shows["E"], longest_today)
+
+    def test_an_empty_small_school_is_let_go_after_a_week(self):
+        for days, marked, titles in ((6, True, ["Undated"]), (8, True, []), (8, False, ["Undated"]),
+                                     (None, True, ["Undated"])):
+            with self.subTest(days=days, marked=marked):
+                stamp = days and (NOW - timedelta(days=days)).isoformat()
+                storage.save_payload(scraper.build_payload([_show("a", "Undated", None)], [
+                    {"id": "a", "scraped_at": stamp}]))
+                with patch.object(scraper, "SOURCES", [{**_src("a", lambda: []), "may_be_empty": marked}]):
+                    payload = scraper.aggregate(now=NOW)
+                (row,) = payload["sources"]
+                self.assertEqual([s["title"] for s in payload["shows"]], titles)
+                self.assertEqual((row["stale"], row["scraped_at"]),
+                                 (False, NOW.isoformat()) if not titles else (True, stamp))
+
     def test_detail_fills_empty_excerpt_from_description(self):
         # Sources whose listing has no blurb (Magnet) get `excerpt` from the
         # detail description; a listing-provided excerpt is left alone.
@@ -290,6 +354,43 @@ class DetailEnrichmentTests(unittest.TestCase):
             self.assertNotIn("detail_done", s)
             self.assertEqual(s["description"], "")
         self.assertEqual(set(prev_detail), {shows[0]["url"]})
+
+    def test_a_refusal_ends_the_sources_fetches(self):
+        shows = [_show("a", f"S{i}", "2026-07-25T20:00:00") for i in range(5)]
+        detail = Mock(side_effect=[("d", "", None, []), Challenged("429")])
+        with self.assertLogs("ucb.scraper", level="WARNING") as logs:
+            attempted = scraper._enrich_details(shows, detail, {}, 400, workers=1, label="src")
+        self.assertEqual((attempted, detail.call_count), (2, 2))
+        self.assertEqual([bool(s.get("detail_done")) for s in shows], [True] + [False] * 4)
+        self.assertEqual(len(logs.output), 1)
+        for part in ("src: 1 of 2", "https://x.test/S1", "Challenged('429')", "3 not requested"):
+            self.assertIn(part, logs.output[0])
+
+    def test_failures_are_summed_up_in_one_warning(self):
+        shows = [_show("a", f"S{i}", "2026-07-25T20:00:00") for i in range(3)]
+        with self.assertLogs("ucb.scraper", level="WARNING") as logs:
+            scraper._enrich_details(shows, lambda u: None, {}, 400, label="ucb_ny")
+        (line,) = logs.output
+        self.assertIn("ucb_ny: 3 of 3 detail page(s) could not be read, e.g. https://x.test/S0", line)
+
+    def test_mostly_blank_pages_are_not_cached_but_a_few_are(self):
+        def run(blank, total):
+            shows = [_show("a", f"S{i}", "2026-07-25T20:00:00") for i in range(total)]
+            pages = {s["url"]: ("" if i < blank else "copy", "", None, []) for i, s in enumerate(shows)}
+            scraper._enrich_details(shows, pages.get, {}, 400)
+            return [bool(s.get("detail_done")) for s in shows]
+        self.assertEqual(run(1, 1), [True])
+        self.assertEqual(run(2, 6), [True] * 6)
+        with self.assertLogs("ucb.scraper", level="WARNING"):
+            self.assertEqual(run(4, 6), [False] * 4 + [True] * 2)
+
+    def test_overrides_let_the_page_decide(self):
+        page = ("d", "", "https://x.test/page.jpg", [], True)
+        for overrides, image, free in ((("image", "is_free"), "https://x.test/page.jpg", True),
+                                       ((), "https://x.test/listing.jpg", False)):
+            show = {**_show("a", "S", "2026-07-25T20:00:00"), "image": "https://x.test/listing.jpg"}
+            scraper._enrich_details([show], lambda u: page, {}, 400, overrides=overrides)
+            self.assertEqual((show["image"], show["is_free"]), (image, free))
 
     def test_no_deadline_fetches_everything(self):
         shows = [_show("a", f"S{i}", "2026-07-25T20:00:00") for i in range(3)]
@@ -499,6 +600,54 @@ class ClassDetailEnrichmentTests(AggregatorHarness):
             self.assertEqual(payload["classes"][0]["price"], "$5")
         detail.assert_called_once()
 
+    def _wgis_run(self, detail, start, schedule, now, version=0):
+        src = [{"id": "x", "org": "O", "city": "Chicago", "detail": detail, "detail_overrides": ("schedule",),
+                "detail_version": version,
+                "fetch": lambda: [{**self._row(1, schedule=schedule), "start": start}]}]
+        with patch.object(classes_mod, "CLASS_SOURCES", src):
+            payload = classes_mod.aggregate_classes(now=now)
+        storage.save_classes(payload)
+        return payload["classes"][0]
+
+    def test_a_rescheduled_class_is_read_again(self):
+        detail = Mock(return_value={"schedule": "Thursdays 7pm · Aug 6 - Aug 27", "location": "Room 2"})
+        jan = ("2026-08-06T19:00:00", "Thu Aug 6 7pm")
+        for day in (0, 1):
+            row = self._wgis_run(detail, *jan, now=NOW + timedelta(days=day))
+        self.assertEqual((row["schedule"], detail.call_count), ("Thursdays 7pm · Aug 6 - Aug 27", 1))
+        # The start moved and the page is down: the listing's own schedule stands.
+        moved = ("2026-09-01T19:00:00", "Tue Sep 1 7pm")
+        detail.return_value = None
+        row = self._wgis_run(detail, *moved, now=NOW + timedelta(days=2))
+        self.assertEqual((row["schedule"], row["location"]), ("Tue Sep 1 7pm", "Room 2"))
+        self.assertNotIn("detail_done", row)
+        detail.return_value = {"schedule": "Tuesdays 7pm · Sep 1 - Sep 22"}
+        row = self._wgis_run(detail, *moved, now=NOW + timedelta(days=3))
+        self.assertEqual((row["schedule"], detail.call_count), ("Tuesdays 7pm · Sep 1 - Sep 22", 3))
+
+    def test_a_page_that_contradicts_the_start_loses_to_the_listing(self):
+        detail = Mock(return_value={"schedule": "Thursdays 7pm · Jan 7 - Jan 28, 2027", "description": "Copy"})
+        for day in (0, 1):
+            row = self._wgis_run(detail, "2027-02-02T19:00:00", "Tue Feb 2 7pm", now=NOW + timedelta(days=day))
+            self.assertEqual((row["schedule"], row["description"]), ("Tue Feb 2 7pm", "Copy"))
+        detail.assert_called_once()
+
+    def test_a_raised_detail_version_repairs_rows_already_mismatched(self):
+        start = ("2027-02-02T19:00:00", "Tue Feb 2 7pm")
+        storage.save_classes({"sources": [], "classes": [{**self._row(1, schedule="Thursdays · Jan 7 - Jan 28"),
+                                                          "start": start[0], "detail_done": True}]})
+        detail = Mock(return_value={"schedule": "Tuesdays 7pm · Feb 2 - Feb 23, 2027"})
+        for day in (0, 1):
+            row = self._wgis_run(detail, *start, now=NOW + timedelta(days=day), version=1)
+        self.assertEqual((row["schedule"], row["detail_v"]), ("Tuesdays 7pm · Feb 2 - Feb 23, 2027", 1))
+        detail.assert_called_once()
+
+    def test_a_moved_start_does_not_refetch_where_the_listing_decides(self):
+        detail = Mock(return_value={"description": "d"})
+        storage.save_classes(self._run(lambda: [self._row(1)], detail, now=NOW))
+        self._run(lambda: [{**self._row(1), "start": "2026-08-08"}], detail, now=NOW + timedelta(days=1))
+        detail.assert_called_once()
+
     def test_source_without_detail_is_untouched(self):
         fetch = lambda: [self._row(1)]
         with patch.object(classes_mod, "CLASS_SOURCES",
@@ -634,6 +783,15 @@ class ClassCadenceTests(unittest.TestCase):
         for sid in ("ucb_ny", "ucb_la", "ucb_online", "wgis_ny", "wgis_la"):
             self.assertEqual(classes._CLASS_INTERVALS.get(sid), 3600, sid)
         self.assertNotIn("magnet", classes._CLASS_INTERVALS)
+
+    def test_other_schools_are_due_on_every_scheduled_run(self):
+        for minutes, due in ((11 * 60, True), (30, False)):
+            fetch = Mock(return_value=[])
+            aggregation.run_sources([_src("magnet", fetch)], previous_items={},
+                                    prev_scraped={"magnet": (NOW - timedelta(minutes=minutes)).isoformat()}, now=NOW,
+                                    intervals={}, default_interval=classes_mod._DEFAULT_CLASS_INTERVAL,
+                                    grace=classes_mod._GRACE, keep=classes_mod._is_upcoming)
+            self.assertEqual(fetch.called, due, minutes)
 
 
 if __name__ == "__main__":

@@ -24,11 +24,13 @@ final class TalentStore {
     private let loader: FeedLoader<TalentPayload>
 
     init(service: FeedService<TalentPayload> = .talent) {
-        self.loader = FeedLoader(service)
+        self.loader = FeedLoader(service, remembersFetch: true)
     }
 
-    /// Check on launch, foreground, and while the app is open.
-    func refreshIfStale(maxAge: TimeInterval = 300) async {
+    /// Check on launch, foreground, and while the app is open. The roster
+    /// changes about monthly, but every publish gives the file a new ETag and
+    /// so a full download; once a day is enough, counted across launches.
+    func refreshIfStale(maxAge: TimeInterval = 86_400) async {
         await loader.refreshIfStale(maxAge: maxAge, apply: apply)
     }
 

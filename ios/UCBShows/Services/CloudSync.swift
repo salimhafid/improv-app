@@ -40,6 +40,10 @@ enum CloudSync {
     /// Call once at launch, BEFORE the stores read their persisted state, so a
     /// fresh install starts from the cloud copy.
     static func bootstrap() {
+        // Before the restore below, which would hide a fresh install.
+        UCBAccountStore.forgetOrphanedMarker {
+            FileManager.default.fileExists(atPath: AppSupport.file($0).path)
+        }
         for key in defaultsKeys where UserDefaults.standard.object(forKey: key) == nil {
             if let value = kv.object(forKey: key) {
                 UserDefaults.standard.set(value, forKey: key)

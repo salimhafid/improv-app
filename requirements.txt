@@ -1,3 +1,6 @@
+# The ranges the code supports. Both workflows install requirements.lock, the
+# exact versions and hashes. To refresh it, run the command at its top (add
+# --upgrade for newer releases) and let the Tests workflow pass on it.
 # Python >= 3.9: the code uses PEP 604 unions in annotations (with
 # `from __future__ import annotations`), `dict | dict` merges (watcher.py) and
 # zoneinfo. The local .venv is 3.9; CI and the Actions runner use 3.12.

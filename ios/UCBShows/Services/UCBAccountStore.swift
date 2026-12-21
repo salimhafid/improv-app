@@ -35,6 +35,11 @@ final class UCBAccountStore {
     private let defaults: UserDefaults
     // A local cleanup flag, deliberately outside CloudSync's mirrored keys.
     private static let pendingSignOut = "ucbSignOutPending"
+    /// Set by an explicit sign-out and cleared by the next confirmed account
+    /// read: until then this device ignores the wallet other devices keep in
+    /// iCloud. Also outside CloudSync's keys — it is about this device. A
+    /// session that merely expired doesn't set it.
+    static let walletSignedOut = "ucbWalletSignedOut"
 
     let session = UCBSession()
     private static let marker = "session-valid"
@@ -55,6 +60,18 @@ final class UCBAccountStore {
         self.defaults = defaults
         isSigningOut = defaults.bool(forKey: Self.pendingSignOut)
         if !isSigningOut, Keychain.string(for: Self.marker) == "1" { phase = .checking }
+    }
+
+    /// Keychain items outlive the app. On a reinstall the old marker would
+    /// have us check a session whose cookies are gone, and the sign-out that
+    /// follows would empty the wallet iCloud just restored. None of the files
+    /// the app writes means a fresh install; a UserDefaults flag would instead
+    /// be missing for everyone who updates. Call before anything is restored
+    /// and before the store is created. A real session is still found by its
+    /// login cookie.
+    static func forgetOrphanedMarker(fileExists: (String) -> Bool) {
+        guard !["shows.cache.json", "going.json", "tickets.json"].contains(where: fileExists) else { return }
+        Keychain.delete(marker)
     }
 
     /// Called at launch, on foreground and after first-party web browsing. A
@@ -147,6 +164,8 @@ final class UCBAccountStore {
         // If iOS terminates us before WebKit finishes, resume erasing the
         // previous session on launch before considering any surviving cookie.
         defaults.set(true, forKey: Self.pendingSignOut)
+        // Before `onRefresh`, whose empty wallet other devices answer with theirs.
+        defaults.set(true, forKey: Self.walletSignedOut)
         clearIdentity()
         onRefresh?(.signedOut)
         let removedMarker = Keychain.delete(Self.marker)

@@ -121,7 +121,7 @@ struct ClassAlertsRemoteConfig: Decodable, Equatable {
     static func testFlightFree(feed: URL, cacheName: String) async -> Bool {
         let service = FeedService<ClassAlertsRemoteConfig>(feed: feed, cacheName: cacheName)
         do {
-            return try await service.fetchRemote().testFlightFree
+            return try await service.fetchRemote()?.testFlightFree ?? false
         } catch is DecodingError {
             try? FileManager.default.removeItem(at: AppSupport.file(cacheName))
             return false

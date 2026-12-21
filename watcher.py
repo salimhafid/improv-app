@@ -2,18 +2,20 @@
 records that fan out as push notifications (via each device's
 CKQuerySubscriptions — see the app's ClassAlertsStore).
 
-Two modes, run by .github/workflows/class-watch.yml — a self-perpetuating
-job that scans UCB roughly every 2 min for ~5.5 h and then dispatches its own
-successor, because GitHub delays *scheduled* runs by hours but not running
-ones. Three staggered odd-minute crons (class-watch-kick-*.yml) only restart
-the chain if it has died.
+Run twice a day by .github/workflows/update.yml, in this order:
 
-  --ucb    every iteration: one public registration catalog, split by the
-           section's location and classified using UCB's category and format filters.
+  --send-pending           first, settles what the last run left parked
+  --ucb --all --park       scans, saves the state, and parks the new alerts in
+                           it without sending
+  (the feeds are built, committed once with that state, and waited for)
+  --send-pending           sends them, so a tap finds the class in the feed
+
+  --ucb    one public registration catalog, split by the section's location
+           and classified using UCB's category and format filters.
   --all    every non-UCB class source; BCC is categorized like UCB (including
-           exclusive core courses), other schools use category "all". The
-           chain passes --all-if-stale 20 so this stays a roughly daily scan
-           rather than one per iteration.
+           exclusive core courses), other schools use category "all".
+
+Without --park a scan sends its alerts at once, before saving its state.
 
 Each newly detected class becomes ONE record (count 1): it lists every
 category that class carries, so a device's single subscription (which matches
@@ -29,24 +31,34 @@ more than MAX_INDIVIDUAL_ALERTS new classes in one scan gets one summary
 record instead (a new-term drop or an adapter re-id must not become dozens of
 pushes).
 
-State (known class ids per school) lives in class-watch.json at the root of
-the `class-watch-state` branch — the workflow checks it out into state-branch/
-and points WATCH_STATE at it, then commits it back. (The bare default,
-state/class-watch.json, is only for local runs.) Each school's entry is
-{"ids": [...], "updated": iso} plus "new_at" (iso) once that school has had a
-detection: the time new classes were last found there, which the feed
-publisher (publish_static.py) compares with the class feed's scraped_at to
-refresh that source early. When WATCH_NEW_CLASSES_FILE is set, a run that
+State (known class ids per school) lives in state/class-watch.json on main,
+committed with the feeds. Each school's entry is {"ids": [...], "updated": iso}
+plus "new_at" (iso) once that school has had a detection: the time new classes
+were last found there, which the feed publisher (publish_static.py) compares
+with the class feed's scraped_at to refresh that source early; and "gone"
+({id: iso}), the ids that left the listing in the last _GONE_DAYS days, so a
+listing that drops out and returns is not alerted as new. When
+WATCH_NEW_CLASSES_FILE is set, a run that
 detected new classes also appends each such school id to that file after
 saving state, so the workflow can dispatch a classes-only feed publish.
 A school with NO prior state is baselined silently (no alert flood on the
 first run). A scan that comes back EMPTY for a school that had classes is
 treated as a failed scan (markup change, transient empty body): its state is
 left alone and nothing is alerted, so the next good scan doesn't see every
-class as new. Alerts are at-least-once: they are sent before state is saved,
-and any that a CloudKit environment failed to accept are parked under
-`_pending_alerts` and retried on the next iteration (main() exits non-zero
-so the workflow's ::warning fires). CloudKit credentials come from the
+class as new. Alerts are at-least-once: any that a CloudKit environment has
+not accepted stay under `_pending_alerts` and are retried on the next run
+(main() exits non-zero so the workflow's ::warning fires).
+
+Sending the same alert twice is harmless. A record's name is computed from its classes, so
+CloudKit refuses the second create ("CONFLICT") and pushes nothing, and that
+refusal counts as accepted. The workflow relies on it: the state is committed
+before the alerts go out, so the committed file still lists them, and the next
+run's first --send-pending clears them. Detecting the same classes twice is
+not harmless: another new class can turn them into a summary, and a start can
+move, and either gives a new name and a second push. So the workflow sends
+nothing when its commit failed; the next run finds those classes again.
+
+CloudKit credentials come from the
 environment; missing credentials leave alerts pending rather than consuming
 them. Use --dry-run to preview a scan without sending or changing state.
 
@@ -68,7 +80,7 @@ import urllib.error
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger("ucb.watcher")
 
@@ -82,6 +94,8 @@ ENVIRONMENTS = [e.strip() for e in os.environ.get("CLOUDKIT_ENVS", "development,
 PENDING_KEY = "_pending_alerts"   # state slot for alerts CloudKit hasn't accepted yet
 _PENDING_WARN_THRESHOLD = 50      # warn about backlog; never discard undelivered alerts
 _MAX_CLOUDKIT_OPERATIONS = 200    # CloudKit Web Services limit per request
+_MAX_SPLIT_REQUESTS = 100         # per environment and run, isolating records that sink a request
+_GONE_DAYS = 60                   # a class back in the listing within this time is not new
 MAX_INDIVIDUAL_ALERTS = 5         # more new classes than this at one school → one summary record
 NEW_CLASSES_FILE_ENV = "WATCH_NEW_CLASSES_FILE"  # marker: schools with new classes this run
 # Push body lines are cut to fit one line, never left to wrap. Widths are SF
@@ -152,7 +166,7 @@ CATEGORY_LABEL = {
 }
 
 _UCB_SCHOOLS = {"ucb_ny", "ucb_la", "ucb_online"}
-# Non-UCB schools the chain scans on every iteration, like UCB, instead of
+# Non-UCB schools --all-if-stale scans on every run, like UCB, instead of
 # daily: WGIS's listing is one small static page per city.
 _FAST_SCAN_HOURS = {"wgis_ny": 0, "wgis_la": 0}
 # Adapter `level` values that are a page heading or a status, not a class type.
@@ -328,7 +342,7 @@ def scan_others(schools: set[str] | None = None) -> dict[str, dict[str, dict]]:
 
 def due_other_schools(state: dict, hours: float | None) -> set[str]:
     """Use each school's last successful scan. Retry failed schools hourly
-    so one unavailable source doesn't force a full crawl every two minutes."""
+    so one unavailable source doesn't force a full crawl on every run."""
     from aggregation import parse_dt
     from sources import CLASS_SOURCES
 
@@ -361,9 +375,29 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
+    """Replace the state file in one step: load_state reads a half-written
+    one as empty, which would re-baseline every school and drop the parked
+    alerts."""
     os.makedirs(os.path.dirname(STATE_PATH) or ".", exist_ok=True)
-    with open(STATE_PATH, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=1, sort_keys=True)
+    tmp = f"{STATE_PATH}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1, sort_keys=True)
+        os.replace(tmp, STATE_PATH)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def _recently_gone(prior: dict, now: datetime) -> dict[str, str]:
+    """The school's `gone` ids that still count as known."""
+    from aggregation import parse_dt
+
+    gone = prior.get("gone")
+    cutoff = now - timedelta(days=_GONE_DAYS)
+    return {cid: stamp for cid, stamp in (gone.items() if isinstance(gone, dict) else ())
+            if (parse_dt(stamp) or cutoff) > cutoff}
 
 
 def _move_ucb_sections(scanned: dict, state: dict) -> set[str]:
@@ -398,9 +432,11 @@ def diff_and_alert(scanned: dict[str, dict[str, dict]], state: dict, per_categor
 
     A school with new classes gets `new_at` = now in its state entry; a school
     without keeps its earlier `new_at`. Baselines never set it, and the
-    empty-scan guard leaves the whole entry untouched."""
+    empty-scan guard leaves the whole entry untouched. Ids that leave the
+    listing stay known for _GONE_DAYS under `gone`."""
     alerts: list[dict] = []
-    now = datetime.now(timezone.utc).isoformat()
+    clock = datetime.now(timezone.utc)
+    now = clock.isoformat()
     relocated = _move_ucb_sections(scanned, state) if per_category else set()
     for school, current in scanned.items():
         prior = state.get(school)
@@ -423,7 +459,12 @@ def diff_and_alert(scanned: dict[str, dict[str, dict]], state: dict, per_categor
             # with the class feed's scraped_at, so dropping it would hide a
             # detection the feed has not caught up with yet.
             state[school]["new_at"] = prior["new_at"]
-        known = set(prior.get("ids") or [])
+        listed = set(prior.get("ids") or [])
+        recent = _recently_gone(prior, clock)
+        known = listed.union(recent)
+        gone = {cid: recent.get(cid, now) for cid in sorted(known - current.keys())}
+        if gone:
+            state[school]["gone"] = gone
         categorized = per_category or school == "brooklyn_cc"
         new = [meta | {"id": cid,
                        "categories": (meta.get("categories") or ["other"]) if categorized else ["all"]}
@@ -488,6 +529,20 @@ def instructor_tokens(instructor) -> list[str]:
     return list(dict.fromkeys(tokens))
 
 
+def _record_name(school: str, classes: list[str]) -> str:
+    """A CloudKit record name that is the same whenever the same classes are
+    alerted, so a repeated create is refused instead of pushed again."""
+    key = json.dumps([school, sorted(classes)])
+    return "alert-" + hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
+def _name_part(item: dict) -> str:
+    """One class in a record name. Its start is part of it because schools
+    reuse ids: next term's section under an old id is a new class, and the
+    old record would otherwise silence it."""
+    return f"{item.get('feed_id') or item['id']}@{item.get('when') or ''}"
+
+
 def compose(school: str, item: dict) -> dict:
     """One class's alert payload (count 1). `categories` is every category
     the class carries, so one subscription matching any picked category fires
@@ -503,7 +558,7 @@ def compose(school: str, item: dict) -> dict:
         "school": school, "category": categories[0], "categories": categories,
         "count": 1, "pushTitle": f"New class at {name}", "pushBody": _class_body(item),
         "classIDs": item.get("feed_id") or item["id"],
-        "url": item.get("url") or "",
+        "url": item.get("url") or "", "recordName": _record_name(school, [_name_part(item)]),
     }
 
 
@@ -523,7 +578,7 @@ def compose_summary(school: str, items: list[dict]) -> dict:
         "count": len(items), "pushTitle": f"{len(items)} new classes at {name}",
         "pushBody": _list_body([i["title"] for i in items]),
         "classIDs": _join_ids([i.get("feed_id") or i["id"] for i in items]),
-        "url": "",
+        "url": "", "recordName": _record_name(school, [_name_part(i) for i in items]),
     }
 
 
@@ -620,19 +675,32 @@ def _sign(subpath: str, body: bytes, env: str) -> dict[str, str]:
     }
 
 
-def _write_batch(env: str, batch: str, targets: list[tuple[int, dict]],
-                 with_url: bool = True) -> tuple[list[tuple[int, dict]], list[tuple[int, dict]]]:
+# The answer to creating a record that already exists: "CONFLICT" ("record to
+# insert already exists") in practice, "EXISTS" in Apple's documentation.
+_ALREADY_EXISTS = {"CONFLICT", "EXISTS"}
+
+
+def _alert_name(alert: dict) -> str:
+    """The alert's record name; one parked before names were stored gets the
+    same name on every retry from its own class ids."""
+    return alert.get("recordName") or _record_name(alert["school"], str(alert.get("classIDs") or "").split(","))
+
+
+def _write_batch(env: str, targets: list[tuple[int, dict]],
+                 with_url: bool = True) -> tuple[list[tuple[int, dict]], list[tuple[int, dict]], bool]:
     """Write one request's worth of (alert index, alert) targets to `env`.
-    Returns (failed, resend): the targets CloudKit did not acknowledge, and
-    the ones to write again without their `url` field. Those are targets the
+    Returns (failed, resend, sunk): the targets CloudKit did not acknowledge,
+    the ones to write again without their `url` field, and whether the request
+    was refused whole over its content (HTTP 400 or 413), which one bad record
+    is enough to cause. A record that already exists is one of ours that an
+    earlier send delivered, so it counts as accepted. `resend` are targets the
     environment definitely did not store while a url was in play — a
     per-record server error on a record carrying one, or an HTTP 4xx for a
     request carrying any (nothing in it was written). A network error,
-    timeout or HTTP 5xx is never resent: the write may have landed, and a
-    second record would be a second push."""
+    timeout or HTTP 5xx is never resent at once: the write may have landed,
+    and the next run settles it."""
     subpath = f"/database/1/{CONTAINER}/{env}/public/records/modify"
-    names = {f"alert-{batch}-{a['school']}-{a['category']}-{uuid.uuid4().hex[:8]}": i
-             for i, a in targets}
+    names = [_alert_name(a) for _, a in targets]    # distinct: see send_alerts
     operations = [{
         "operationType": "create",
         "record": {
@@ -655,6 +723,7 @@ def _write_batch(env: str, batch: str, targets: list[tuple[int, dict]],
     body = json.dumps({"operations": operations}).encode()
     failed: list[tuple[int, dict]] = []
     resend: list[tuple[int, dict]] = []
+    sunk = False
     try:
         # _sign is inside the try: a malformed key must not raise out of
         # main() before the remaining environments (and state) are handled.
@@ -671,6 +740,9 @@ def _write_batch(env: str, batch: str, targets: list[tuple[int, dict]],
         # or failed entries remain pending instead of silently losing them.
         for name, (i, a) in zip(names, targets):
             matches = [r for r in records if isinstance(r, dict) and r.get("recordName") == name]
+            if len(matches) == 1 and matches[0].get("serverErrorCode") in _ALREADY_EXISTS:
+                log.info("%s: %s school=%s was already delivered", env, name, a["school"])
+                continue
             if len(matches) != 1 or matches[0].get("serverErrorCode"):
                 reason = (matches[0].get("serverErrorCode") if len(matches) == 1
                           else "missing or duplicate record acknowledgement")
@@ -687,12 +759,65 @@ def _write_batch(env: str, batch: str, targets: list[tuple[int, dict]],
         body = e.read().decode("utf-8", errors="replace")
         log.error("%s: CloudKit HTTP %d: %s", env, e.code, body[:500])
         failed = list(targets)
+        sunk = e.code in (400, 413)
         if with_url and 400 <= e.code < 500 and any(a.get("url") for _, a in targets):
             resend = list(targets)
     except Exception as e:  # noqa: BLE001
         log.error("%s: CloudKit write failed: %r", env, e)
         failed = list(targets)
-    return failed, resend
+    return failed, resend, sunk
+
+
+def _deliver(env: str, targets: list[tuple[int, dict]], splits: list[int]) -> tuple[list[tuple[int, dict]], int]:
+    """Write `targets` to `env`, again without `url` where that was refused,
+    and in halves while a request is refused whole, until the record at fault
+    is alone. Nothing in a refused request was stored, so no half can push
+    twice. `splits` holds the extra requests still allowed. Returns (failed,
+    how many were accepted only without their url)."""
+    failed, resend, sunk = _write_batch(env, targets)
+    without_url = 0
+    if resend:
+        log.info("%s: writing %d rejected record(s) again without the url field", env, len(resend))
+        resent = {i for i, _ in resend}
+        still_failed, _, sunk = _write_batch(env, resend, with_url=False)
+        without_url = sum(1 for _, a in resend if a.get("url")) \
+            - sum(1 for _, a in still_failed if a.get("url"))
+        failed = [t for t in failed if t[0] not in resent] + still_failed
+        targets = resend
+    if not sunk:
+        return failed, without_url
+    if len(targets) == 1:
+        (_, alert), = targets
+        log.warning("%s: CloudKit refuses the alert for school=%s %r on its own; it stays parked",
+                    env, alert["school"], alert["pushBody"])
+        return failed, without_url
+    if splits[0] < 4:
+        log.warning("%s: too many refused requests; %d alert(s) stay parked", env, len(targets))
+        return failed, without_url
+    splits[0] -= 4    # each half is at most two requests
+    sunk_ids = {i for i, _ in targets}
+    failed = [t for t in failed if t[0] not in sunk_ids]
+    middle = len(targets) // 2
+    for half in (targets[:middle], targets[middle:]):
+        half_failed, half_without_url = _deliver(env, half, splits)
+        failed += half_failed
+        without_url += half_without_url
+    return failed, without_url
+
+
+def _distinct(alerts: list[dict]) -> list[dict]:
+    """The alerts with repeats of one record merged: names must be unique in
+    a request. A merged alert is owed to every environment either was."""
+    by_name: dict[str, dict] = {}
+    for alert in alerts:
+        kept = by_name.setdefault(_alert_name(alert), alert)
+        if kept is not alert:
+            merged = dict(kept)
+            merged.pop("envs", None)    # no `envs` means every environment
+            if kept.get("envs") and alert.get("envs"):
+                merged["envs"] = list(dict.fromkeys(kept["envs"] + alert["envs"]))
+            by_name[_alert_name(alert)] = merged
+    return list(by_name.values())
 
 
 def send_alerts(alerts: list[dict]) -> list[dict]:
@@ -714,7 +839,7 @@ def send_alerts(alerts: list[dict]) -> list[dict]:
         log.error("no CloudKit environments configured; keeping %d alert(s) pending", len(alerts))
         return alerts
 
-    batch = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    alerts = _distinct(alerts)
     unsent: dict[int, list[str]] = {}   # alert index → environments still owed
     for i, a in enumerate(alerts):
         # Temporarily narrowing CLOUDKIT_ENVS must not erase an earlier
@@ -734,18 +859,13 @@ def send_alerts(alerts: list[dict]) -> list[dict]:
                 unsent.setdefault(i, []).append(env)
             continue
         without_url = 0
+        splits = [_MAX_SPLIT_REQUESTS]
         # A long outage can leave more alerts than CloudKit accepts in one
         # request. Drain bounded batches, preserving failures per environment
         # without blocking the later batches (including newly found classes).
         for start in range(0, len(env_targets), _MAX_CLOUDKIT_OPERATIONS):
-            failed, resend = _write_batch(env, batch, env_targets[start:start + _MAX_CLOUDKIT_OPERATIONS])
-            if resend:
-                log.info("%s: writing %d rejected record(s) again without the url field", env, len(resend))
-                resent = {i for i, _ in resend}
-                still_failed, _ = _write_batch(env, batch, resend, with_url=False)
-                without_url += sum(1 for _, a in resend if a.get("url")) \
-                    - sum(1 for _, a in still_failed if a.get("url"))
-                failed = [t for t in failed if t[0] not in resent] + still_failed
+            failed, bare = _deliver(env, env_targets[start:start + _MAX_CLOUDKIT_OPERATIONS], splits)
+            without_url += bare
             for i, _ in failed:
                 unsent.setdefault(i, []).append(env)
         if without_url:
@@ -756,7 +876,7 @@ def send_alerts(alerts: list[dict]) -> list[dict]:
 
 
 def pending_alerts(state: dict) -> list[dict]:
-    """Pop the alerts parked by an earlier iteration (tolerating a hand-edited
+    """Pop the alerts parked by an earlier run (tolerating a hand-edited
     or missing slot)."""
     parked = state.pop(PENDING_KEY, None)
     if not isinstance(parked, list):
@@ -892,6 +1012,45 @@ def mark_new_classes(schools: list[str]) -> None:
     log.info("marked new classes for feed refresh: %s", ",".join(schools))
 
 
+def _park(state: dict, alerts: list[dict]) -> None:
+    """Leave `alerts` in the state for a later --send-pending."""
+    if not alerts:
+        return
+    state[PENDING_KEY] = alerts
+    if len(alerts) > _PENDING_WARN_THRESHOLD:
+        log.warning("alert backlog exceeds %d; retaining all %d undelivered alert(s)",
+                    _PENDING_WARN_THRESHOLD, len(alerts))
+
+
+def send_pending() -> int:
+    """Send the parked alerts, without scanning, and keep parked only what
+    some environment did not accept."""
+    state = load_state()
+    alerts = pending_alerts(state)
+    if not alerts:
+        log.info("no parked alerts")
+        return 0
+    unsent = send_alerts(alerts)
+    _park(state, unsent)
+    save_state(state)
+    if unsent:
+        log.error("%d alert(s) not accepted by CloudKit; parked for retry", len(unsent))
+    return 1 if unsent else 0
+
+
+def _long_empty(school: str, state: dict) -> bool:
+    """Whether an empty listing at `school` has gone on long enough to be real
+    (small schools only, see aggregation.empty_is_real). Its ids are kept
+    either way, so a listing that recovers does not alert on every class."""
+    from aggregation import empty_is_real, parse_dt
+    from sources import CLASS_SOURCES
+
+    entry = state.get(school)
+    last_good = parse_dt(entry.get("updated")) if isinstance(entry, dict) else None
+    return any(src["id"] == school and empty_is_real(src, last_good, datetime.now(timezone.utc))
+               for src in CLASS_SOURCES)
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     ap = argparse.ArgumentParser()
@@ -899,6 +1058,10 @@ def main() -> int:
     ap.add_argument("--all", action="store_true", help="scan every non-UCB class source")
     ap.add_argument("--all-if-stale", type=float, metavar="HOURS",
                     help="scan the non-UCB sources only if their state is older than HOURS")
+    ap.add_argument("--park", action="store_true",
+                    help="with a scan: keep new alerts in the state file for --send-pending instead of sending")
+    ap.add_argument("--send-pending", action="store_true",
+                    help="send the alerts parked in the state file, without scanning")
     ap.add_argument("--dry-run", action="store_true",
                     help="preview alerts without CloudKit writes or state changes")
     ap.add_argument("--test", action="store_true",
@@ -915,6 +1078,11 @@ def main() -> int:
         envs = ENVIRONMENTS if args.test_prod else [e for e in ENVIRONMENTS if e != "production"]
         return test_cloudkit(envs)
 
+    if args.send_pending:
+        if args.ucb or args.all or args.all_if_stale is not None or args.park or args.dry_run:
+            ap.error("--send-pending cannot be combined with a scan, --park or --dry-run")
+        return send_pending()
+
     if not (args.ucb or args.all or args.all_if_stale is not None):
         ap.error("pass --ucb, --all, and/or --all-if-stale")
 
@@ -922,7 +1090,7 @@ def main() -> int:
     before = {school: entry.get("new_at") for school, entry in state.items() if isinstance(entry, dict)}
     alerts: list[dict] = pending_alerts(state)
     if alerts:
-        log.info("retrying %d alert(s) left pending by an earlier iteration", len(alerts))
+        log.info("%d alert(s) left pending by an earlier run", len(alerts))
     fresh: list[dict] = []   # this run's detections only, never retried ones
     scan_failed = False
     if args.ucb:
@@ -941,7 +1109,8 @@ def main() -> int:
             retries = dict(retries) if isinstance(retries, dict) else {}
             for school in due:
                 prior = state.get(school)
-                if school not in scanned or (not scanned[school] and isinstance(prior, dict) and prior.get("ids")):
+                if school not in scanned or (not scanned[school] and isinstance(prior, dict) and prior.get("ids")
+                                             and not _long_empty(school, state)):
                     retries[school] = datetime.now(timezone.utc).isoformat()
                     scan_failed = True
                 else:
@@ -958,16 +1127,18 @@ def main() -> int:
             log.info("  [%s/%s] %s — %s", a["school"], "+".join(a["categories"]),
                      a["pushTitle"], a["pushBody"])
         return 1 if scan_failed else 0
-    # Send before saving: once the ids are recorded as known they are never
-    # re-alerted, so anything CloudKit didn't accept is parked in the state
-    # file and retried next iteration (at-least-once).
-    unsent = send_alerts(alerts)
-    if unsent:
-        state[PENDING_KEY] = unsent
-        log.error("%d alert(s) not accepted by CloudKit; parked for retry", len(unsent))
-        if len(unsent) > _PENDING_WARN_THRESHOLD:
-            log.warning("alert backlog exceeds %d; retaining all %d undelivered alert(s)",
-                        _PENDING_WARN_THRESHOLD, len(unsent))
+    # Once the ids are recorded as known they are never re-alerted, so
+    # whatever has not been sent is parked in the same state file and retried
+    # next run (at-least-once).
+    unsent = []
+    if args.park:
+        log.info("parking %d alert(s) for --send-pending", len(alerts))
+        _park(state, alerts)
+    else:
+        unsent = send_alerts(alerts)
+        _park(state, unsent)
+        if unsent:
+            log.error("%d alert(s) not accepted by CloudKit; parked for retry", len(unsent))
     save_state(state)
     # Preserve detection order for regular postings and include both campuses
     # when only the location changed. Retried push records have no new stamp.

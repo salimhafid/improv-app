@@ -25,11 +25,6 @@ struct ClassesView: View {
     /// Zoom-transition namespace that `ShowDetailView` requires; shows pushed
     /// from a bio here have no zoom source, so it is never matched.
     @Namespace private var zoom
-    /// A tapped alert whose class isn't in the feed yet, and when to stop
-    /// looking for it; drives the "just posted" banner. View state rather
-    /// than part of the target so a tab switch — which cancels the lookup and
-    /// restarts it on return — resumes the same budget instead of a new one.
-    @State private var pendingAlert: PendingAlert?
     /// A school whose folder was just opened from outside the list (an alert
     /// tap); the list scrolls it into view and clears this.
     @State private var revealedSchool: String?
@@ -47,22 +42,6 @@ struct ClassesView: View {
             }
         }
     }
-
-    private struct PendingAlert: Equatable {
-        let target: ClassAlertTarget
-        let deadline: Date
-    }
-
-    /// The watcher alerts within minutes of a class going up; the feed it
-    /// lands in is republished a few minutes after that, and the raw CDN can
-    /// keep serving the old copy for its 5-minute max-age (query-string cache
-    /// busters are ignored). Polling is the only way to see it arrive.
-    private static let pendingPollInterval: Duration = .seconds(30)
-    private static let pendingBudget: TimeInterval = 10 * 60
-    /// How old an alert can be and still have its class "on the way". Past
-    /// this, a class missing from the feed has most likely started and left
-    /// it (see `ClassAlertTarget.isRecent`), so there is nothing to wait for.
-    private static let pendingRecency: TimeInterval = 30 * 60
 
     private var theaters: Set<String> { app.selectedTheaters }
     /// During a search every folder and subject is held open: the layout only
@@ -105,14 +84,6 @@ struct ClassesView: View {
                         }
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let pendingAlert {
-                    PendingClassBanner(titleHint: pendingAlert.target.titleHint) {
-                        dismissPendingAlert()
-                    }
-                    .transition(.opacity)
-                }
-            }
             .navigationTitle(title)
             .toolbar {
                 hamburgerToolbarItem
@@ -124,6 +95,9 @@ struct ClassesView: View {
                 } else {
                     ContentUnavailableView("Class No Longer Listed", systemImage: "graduationcap")
                 }
+            }
+            .navigationDestination(for: AlertedClassesRoute.self) { route in
+                AlertedClassesView(route: route)
             }
             // An instructor's bio (from a class page) and that person's
             // shows (from the bio), as in the Shows tab.
@@ -163,8 +137,8 @@ struct ClassesView: View {
         }
         // On the stack, not its root: pushing a class must not cancel a wait
         // for the alerted one. Keyed on the whole target, so a new tap, the
-        // record resolving, a dismissal or the tab going away each cancel the
-        // run in progress.
+        // record resolving or the tab going away each cancel the run in
+        // progress.
         .task(id: app.activeTab == 2 ? app.classAlertTarget : nil) {
             guard app.activeTab == 2 else { return }
             await followAlert(app.classAlertTarget)
@@ -273,12 +247,15 @@ struct ClassesView: View {
                     schoolCard(folder, proxy: proxy)
                 }
 
-                if let updated = store.updatedLabel, store.phase != .offline {
-                    Text(updated)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 12)
+                if store.lastUpdated != nil, store.phase != .offline {
+                    // An unchanged feed isn't applied again; the age still moves.
+                    TimelineView(.periodic(from: .now, by: 60)) { _ in
+                        Text(store.updatedLabel ?? "")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 12)
                 }
             }
             .padding(.top, 8)
@@ -299,7 +276,9 @@ struct ClassesView: View {
     @ViewBuilder
     private func schoolCard(_ folder: SchoolFolder, proxy: ScrollViewProxy) -> some View {
         let isOpen = searching || expandedSchool == folder.id
-        VStack(spacing: 0) {
+        // Lazy, as is each subject inside: a search opens every folder, and a
+        // plain stack built all of a large school's rows on the first letter.
+        LazyVStack(spacing: 0) {
             if folder.subjects.isEmpty {
                 // A picked theater with nothing in the class feed. Present but
                 // inert — there's nothing to open, and a tappable card that
@@ -369,7 +348,7 @@ struct ClassesView: View {
 
     private func subjectSection(_ group: SubjectGroup, proxy: ScrollViewProxy) -> some View {
         let isOpen = searching || expandedSubjects.contains(group.id)
-        return VStack(spacing: 0) {
+        return LazyVStack(spacing: 0) {
             Divider().padding(.leading, 14)
             Button {
                 toggleSubject(group.id, with: proxy)
@@ -418,17 +397,13 @@ struct ClassesView: View {
     // MARK: Class-alert deep link
 
     /// Open the class a tapped alert names (`AppState.classAlertTarget`).
-    /// When the alert beat the feed there, open its listing on the school's
-    /// website instead — or, for an alert with no link, wait for the class.
+    /// When the feed doesn't have it, open its listing on the school's
+    /// website instead or, for an alert with no link, the school's classes.
     /// Runs as the `.task` keyed on the target, so it is cancelled and
     /// restarted whenever the target changes, and cancelled when the tab
     /// goes away.
     private func followAlert(_ target: ClassAlertTarget?) async {
-        guard isCurrent(target) else { return }
-        if let pendingAlert, pendingAlert.target.id != target?.id {
-            withAnimation(.snappy(duration: 0.25)) { self.pendingAlert = nil }
-        }
-        guard let target else { return }
+        guard isCurrent(target), let target else { return }
         // A listing still up is an earlier tap's (presenting it consumed that
         // target): this tap must not land behind it.
         if case .listing = sheet { sheet = nil }
@@ -441,24 +416,14 @@ struct ClassesView: View {
             return
         }
         // A flood summary, or an alert whose record couldn't be read: the
-        // school's folder is the closest thing to "that class".
+        // school's classes are the closest thing to "that class".
         guard target.classIDs.count == 1 else {
             if !path.isEmpty { path = NavigationPath() }
             sheet = nil
             revealFolder(target.school)
             await store.refresh()
             guard isCurrent(target) else { return }
-            revealFolder(target.school)
-            consume(target)
-            return
-        }
-        // Only this target's wait can still be in `pendingAlert` (see above).
-        // One that ran out while the tab was away ends here: pushing a class
-        // long after the banner's "few minutes" would be a surprise.
-        let deadline = pendingAlert?.deadline ?? Date().addingTimeInterval(Self.pendingBudget)
-        guard Date() < deadline else {
-            withAnimation(.snappy(duration: 0.25)) { pendingAlert = nil }
-            consume(target)
+            openSchool(for: target)
             return
         }
         if let item = store.item(for: target) {
@@ -468,39 +433,16 @@ struct ClassesView: View {
             return
         }
         // Our copy predates the class; the published feed may not.
-        await store.refresh(uncached: true)
+        await store.refresh()
         guard isCurrent(target) else { return }
         if let item = store.item(for: target) { open(item, for: target); return }
 
-        // Not published in the app yet, but the alert says where it is on
-        // the school's site: that page now beats a wait for the feed.
+        // Not in the feed, but the alert says where it is on the school's
+        // site.
         if let url = target.url { openListing(url, for: target); return }
 
-        if pendingAlert == nil {
-            // Only a fresh alert's class can still be on its way. An old
-            // one's has usually started and dropped off the feed, so promise
-            // nothing and land on the school, like an alert naming no class.
-            guard target.isRecent(now: Date(), within: Self.pendingRecency) else {
-                revealFolder(target.school)
-                consume(target)
-                return
-            }
-            withAnimation(.snappy(duration: 0.25)) {
-                pendingAlert = PendingAlert(target: target, deadline: deadline)
-            }
-        }
-        while Date() < deadline {
-            try? await Task.sleep(for: Self.pendingPollInterval)
-            guard isCurrent(target) else { return }
-            guard Date() < deadline else { break }
-            await store.refresh(uncached: true)
-            guard isCurrent(target) else { return }
-            guard Date() < deadline else { break }
-            if let item = store.item(for: target) { open(item, for: target); return }
-        }
-        // Still not published: stop promising it.
-        withAnimation(.snappy(duration: 0.25)) { pendingAlert = nil }
-        consume(target)
+        store.followPublish(until: target, delays: [.seconds(120)])
+        openSchool(for: target)
     }
 
     /// SwiftUI can deliver cancellation after the tab or the target changes.
@@ -523,9 +465,6 @@ struct ClassesView: View {
         }
         path = NavigationPath([item])
         sheet = nil   // the Class Alerts settings would otherwise cover it
-        if pendingAlert != nil {
-            withAnimation(.snappy(duration: 0.25)) { pendingAlert = nil }
-        }
         consume(target)
     }
 
@@ -540,17 +479,22 @@ struct ClassesView: View {
         revealFolder(target.school)
         if !path.isEmpty { path = NavigationPath() }
         sheet = .listing(WebLink(url: url))
-        // The publish that follows an alert lands within a minute: have the
-        // class in the list by the time the listing page is closed.
-        Task {
-            for delay in [20, 40] {
-                try? await Task.sleep(for: .seconds(delay))
-                await store.refresh(uncached: true)
-                if store.item(for: target) != nil { break }
-            }
-        }
-        if pendingAlert != nil {
-            withAnimation(.snappy(duration: 0.25)) { pendingAlert = nil }
+        // The feed was checked just now; look once more, so the class can be
+        // in the list by the time the listing page is closed.
+        store.followPublish(until: target, delays: [.seconds(120)])
+        consume(target)
+    }
+
+    /// Land on the alerted school's classes: its folder, clearing a search
+    /// that hides it, or a page of them when the selected theaters' cities
+    /// don't include the school. The selection is never changed to make it.
+    private func openSchool(for target: ClassAlertTarget) {
+        sheet = nil
+        if let school = target.school, openableFolder(school, searchText: "") != nil {
+            if openableFolder(school) == nil { query = "" }
+            revealFolder(school)
+        } else if target.school != nil || !store.classes(for: target).isEmpty {
+            path = NavigationPath([AlertedClassesRoute(school: target.school, classIDs: target.classIDs)])
         }
         consume(target)
     }
@@ -563,9 +507,9 @@ struct ClassesView: View {
     }
 
     /// `school`'s folder in the layout on screen, if it has anything to open.
-    /// Same key as `body`, so this is a memo hit, not a rebuild.
-    private func openableFolder(_ school: String) -> SchoolFolder? {
-        store.schoolFolders(theaters: theaters, searchText: query).selected
+    /// By default the same key as `body`, so this is a memo hit, not a rebuild.
+    private func openableFolder(_ school: String, searchText: String? = nil) -> SchoolFolder? {
+        store.schoolFolders(theaters: theaters, searchText: searchText ?? query).selected
             .first { $0.id == school && !$0.subjects.isEmpty }
     }
 
@@ -573,12 +517,6 @@ struct ClassesView: View {
     /// otherwise.
     private func consume(_ target: ClassAlertTarget) {
         if app.classAlertTarget?.id == target.id { app.classAlertTarget = nil }
-    }
-
-    private func dismissPendingAlert() {
-        guard let target = pendingAlert?.target else { return }
-        withAnimation(.snappy(duration: 0.25)) { pendingAlert = nil }
-        consume(target)
     }
 
     // MARK: States
@@ -650,55 +588,48 @@ struct ClassesView: View {
     }
 }
 
-/// "Just posted" card at the top of the list while a tapped alert's class is
-/// still on its way into the class feed. Styled as a school card so it reads
-/// as part of the list rather than an error.
-private struct PendingClassBanner: View {
-    let titleHint: String?
-    let onDismiss: () -> Void
+/// The classes a tapped alert is about, for a school the list has no folder
+/// for (its city isn't among the selected theaters').
+private struct AlertedClassesRoute: Hashable {
+    let school: String?
+    let classIDs: [String]
+}
 
-    private static let detail = "It will appear here within a few minutes."
+private struct AlertedClassesView: View {
+    let route: AlertedClassesRoute
+    @Environment(ClassesStore.self) private var store
 
-    private var headline: String {
-        titleHint.map { "Just posted: \($0)" } ?? "A new class was just posted"
-    }
+    private var schoolName: String? { route.school.flatMap { SourceCatalog.entry($0)?.name } }
 
     var body: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 12) {
-                ProgressView()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(headline)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                    Text(Self.detail)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+        let classes = store.classes(for: ClassAlertTarget(school: route.school, classIDs: route.classIDs))
+        Group {
+            if classes.isEmpty {
+                ScrollablePlaceholder {
+                    ContentUnavailableView(
+                        "No Classes Listed",
+                        systemImage: "graduationcap",
+                        description: Text("The app has no classes from \(schoolName ?? "this school") right now."))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(classes) { item in
+                            if item.id != classes.first?.id {
+                                Divider().padding(.leading, 64)
+                            }
+                            NavigationLink(value: item) { ClassRow(item: item) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Space.gutter)
+                    .padding(.bottom, Theme.Space.section)
+                }
             }
-            // Read as one sentence; the dismiss button stays its own stop.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(headline). \(Self.detail)")
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
-        .padding(.vertical, 6)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .padding(.horizontal, Theme.Space.gutter)
-        .padding(.top, 10)
+        .navigationTitle(schoolName ?? "Classes")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await store.refresh() }
     }
 }
 

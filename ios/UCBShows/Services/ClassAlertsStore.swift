@@ -64,6 +64,15 @@ final class ClassAlertsStore {
     private(set) var syncIssue = ""
     /// In-flight reconcile, so overlapping callers coalesce onto one run.
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    /// The plan CloudKit last matched, and when. In memory only, so every
+    /// launch still reconciles.
+    @ObservationIgnored private var lastReconcile: (plan: [ClassAlertSubscription], at: Date)?
+    /// How long that is taken on trust. Short, because another device on the
+    /// iCloud account can delete these subscriptions and only a reconcile
+    /// brings them back.
+    private static let reconcileTrust: TimeInterval = 3600
+    /// The clock, injectable for tests.
+    @ObservationIgnored var now: () -> Date = { Date() }
     /// The user turned notifications off for the app, so alerts are switched on
     /// and going nowhere. Surfaced in the sheet with a route to Settings.
     private(set) var authorizationDenied = false
@@ -344,7 +353,11 @@ final class ClassAlertsStore {
     /// install or a second device comes up with the master switch already ON,
     /// and nothing here used to run. Apple also documents registering on every
     /// launch, because the device token rotates.
-    func armOnLaunch() async {
+    ///
+    /// Every glance at Control Center is a foreground too, so a reconcile that
+    /// found this same plan in place within the hour isn't repeated unless
+    /// `force` asks for it.
+    func armOnLaunch(force: Bool = false) async {
         await refreshDeliveryStatus()
         let permitted = deliveryStatus?.authorization == .allowed || deliveryStatus?.authorization == .provisional
         let register = prefs.master && !isLocked && permitted
@@ -354,9 +367,14 @@ final class ClassAlertsStore {
         // Settings govern this device's APNs registration. A failed change
         // to the account's subscriptions still needs retrying even while
         // this device's permission is denied or undecided.
-        if register || UserDefaults.standard.bool(forKey: Self.syncPendingKey) {
+        if UserDefaults.standard.bool(forKey: Self.syncPendingKey) || (register && (force || !reconciledRecently)) {
             await syncSubscriptions()
         }
+    }
+
+    private var reconciledRecently: Bool {
+        guard let lastReconcile, lastReconcile.plan == desired else { return false }
+        return (0..<Self.reconcileTrust).contains(now().timeIntervalSince(lastReconcile.at))
     }
 
     /// Arm from the Class Alerts sheet, prompting if we've never asked. Opening
@@ -365,11 +383,11 @@ final class ClassAlertsStore {
     /// never touch the toggle, so `setMaster` never fires.
     func armIfNeeded() async {
         guard prefs.master, !isLocked else {
-            await armOnLaunch()   // the Off/locked retry, nothing to prompt for
+            await armOnLaunch(force: true)   // the Off/locked retry, nothing to prompt for
             return
         }
         guard await NotificationAuth.status() == .notDetermined else {
-            await armOnLaunch()
+            await armOnLaunch(force: true)
             return
         }
         await requestPushAuthorization()
@@ -472,6 +490,7 @@ final class ClassAlertsStore {
                 guard desired == want else { continue }
                 syncIssue = ""
                 UserDefaults.standard.set(false, forKey: Self.syncPendingKey)
+                lastReconcile = (want, now())
                 if want.isEmpty || access?.state == .unlocked(.grandfathered) {
                     UserDefaults.standard.removeObject(forKey: Self.revokeOnLockKey)
                 }

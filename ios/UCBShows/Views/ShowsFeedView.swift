@@ -99,12 +99,15 @@ struct ShowsFeedView: View {
                 ShowSectionsList(sections: sections, namespace: zoom,
                                  showsCityTags: app.spansMultipleCities)
 
-                if let updated = store.updatedLabel, store.phase != .offline {
-                    Text(updated)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
+                if store.lastUpdated != nil, store.phase != .offline {
+                    // An unchanged feed isn't applied again; the age still moves.
+                    TimelineView(.periodic(from: .now, by: 60)) { _ in
+                        Text(store.updatedLabel ?? "")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
                 }
             }
             .padding(.top, Theme.Space.gutter)

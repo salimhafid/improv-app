@@ -1,8 +1,13 @@
 import Foundation
 
-/// Top-level payload returned by the `/shows.json` endpoint. Arrays decode
+/// Top-level payload of the shows feed, in either published form. Arrays decode
 /// element-lossily: one malformed show or source row drops that row, never
 /// the whole feed.
+///
+/// `shows.json` repeats everything on every performance. `shows-v2.json` lists
+/// what a run's performances share once, under `productions`; each show names
+/// its production by position (`p`) and carries only its own fields, which
+/// win. Both decode to the same shows, and the on-disk cache may hold either.
 struct ShowsPayload: Decodable {
     let generatedAt: String?
     let count: Int?
@@ -13,6 +18,7 @@ struct ShowsPayload: Decodable {
         case generatedAt = "generated_at"
         case count
         case sources
+        case productions
         case shows
     }
 
@@ -21,7 +27,41 @@ struct ShowsPayload: Decodable {
         generatedAt = try c.decodeIfPresent(String.self, forKey: .generatedAt)
         count = try c.decodeIfPresent(Int.self, forKey: .count)
         sources = (try c.decodeIfPresent(Lossy<SourceInfo>.self, forKey: .sources))?.elements
-        shows = try c.decode(Lossy<Show>.self, forKey: .shows).elements
+        if c.contains(.productions) {
+            shows = try Self.performances(
+                of: c.decode([Production].self, forKey: .productions).map(\.shared),
+                in: c.nestedUnkeyedContainer(forKey: .shows))
+        } else {
+            shows = try c.decode(Lossy<Show>.self, forKey: .shows).elements
+        }
+    }
+
+    /// Never fails, so a malformed production keeps its place in the list and
+    /// can't shift the positions the shows refer to.
+    private struct Production: Decodable {
+        let shared: Show?
+        init(from decoder: Decoder) { shared = try? Show(from: decoder) }
+    }
+
+    /// A show pointing at no production fails the whole payload rather than
+    /// dropping out quietly: the file is broken, and `FeedService` can still
+    /// read the other form.
+    private static func performances(of productions: [Show?],
+                                     in rows: UnkeyedDecodingContainer) throws -> [Show] {
+        var rows = rows
+        var out: [Show] = []
+        out.reserveCapacity(rows.count ?? 0)
+        while !rows.isAtEnd {
+            // Unlike a failed nested container, this always moves on a row.
+            guard let c = try? rows.superDecoder().container(keyedBy: Show.CodingKeys.self) else { continue }
+            guard let p = try? c.decode(Int.self, forKey: .production),
+                  productions.indices.contains(p), let shared = productions[p] else {
+                throw DecodingError.dataCorrupted(.init(
+                    codingPath: rows.codingPath, debugDescription: "A show names no production"))
+            }
+            out.append(Show(from: c, production: shared))
+        }
+        return out
     }
 }
 
@@ -115,45 +155,74 @@ struct Show: Codable, Identifiable, Hashable {
         case source
         case org
         case city
+        /// Position of the show's production; only in `shows-v2.json`.
+        case production = "p"
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(from: try decoder.container(keyedBy: CodingKeys.self), production: nil)
+    }
+
+    /// `production` supplies every field the row itself doesn't carry.
+    init(from c: KeyedDecodingContainer<CodingKeys>, production: Show?) {
+        func field<T>(_ key: CodingKeys, _ shared: T?, _ own: @autoclosure () -> T) -> T {
+            if let shared, !c.contains(key) { return shared }
+            return own()
+        }
         // `try?` throughout, and `Lossy` for the inner arrays: a wrong-typed
         // value or one bad element drops that field to its default, never the
         // whole row (the payload's `Lossy<Show>` would silently discard it).
-        postID = try? c.decodeIfPresent(Int.self, forKey: .postID)
-        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Untitled show"
-        urlString = Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .urlString))
-        slug = Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .slug))
-        dateRaw = (try? c.decodeIfPresent(String.self, forKey: .dateRaw)) ?? ""
-        start = Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .start))
-        end = Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .end))
-        hasTime = (try? c.decodeIfPresent(Bool.self, forKey: .hasTime)) ?? false
-        venue = (try? c.decodeIfPresent(String.self, forKey: .venue)) ?? ""
-        venues = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .venues))?.elements ?? []
-        isLivestream = (try? c.decodeIfPresent(Bool.self, forKey: .isLivestream)) ?? false
-        comedyTypes = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .comedyTypes))?.elements ?? []
-        imageString = Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .imageString))
-        excerpt = (try? c.decodeIfPresent(String.self, forKey: .excerpt)) ?? ""
-        fullDescription = (try? c.decodeIfPresent(String.self, forKey: .fullDescription)) ?? ""
-        cast = (try? c.decodeIfPresent(String.self, forKey: .cast)) ?? ""
-        castList = ((try? c.decodeIfPresent(Lossy<CastMember>.self, forKey: .castList))?.elements ?? [])
-            .filter { !$0.name.isEmpty }
-        isFree = (try? c.decodeIfPresent(Bool.self, forKey: .isFree)) ?? false
+        postID = field(.postID, production?.postID, try? c.decodeIfPresent(Int.self, forKey: .postID))
+        title = field(.title, production?.title,
+                      (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Untitled show")
+        urlString = field(.urlString, production?.urlString,
+                          Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .urlString)))
+        slug = field(.slug, production?.slug, Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .slug)))
+        dateRaw = field(.dateRaw, production?.dateRaw,
+                        (try? c.decodeIfPresent(String.self, forKey: .dateRaw)) ?? "")
+        start = field(.start, production?.start, Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .start)))
+        end = field(.end, production?.end, Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .end)))
+        hasTime = field(.hasTime, production?.hasTime,
+                        (try? c.decodeIfPresent(Bool.self, forKey: .hasTime)) ?? false)
+        venue = field(.venue, production?.venue, (try? c.decodeIfPresent(String.self, forKey: .venue)) ?? "")
+        venues = field(.venues, production?.venues,
+                       (try? c.decodeIfPresent(Lossy<String>.self, forKey: .venues))?.elements ?? [])
+        isLivestream = field(.isLivestream, production?.isLivestream,
+                             (try? c.decodeIfPresent(Bool.self, forKey: .isLivestream)) ?? false)
+        comedyTypes = field(.comedyTypes, production?.comedyTypes,
+                            (try? c.decodeIfPresent(Lossy<String>.self, forKey: .comedyTypes))?.elements ?? [])
+        imageString = field(.imageString, production?.imageString,
+                            Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .imageString)))
+        excerpt = field(.excerpt, production?.excerpt,
+                        (try? c.decodeIfPresent(String.self, forKey: .excerpt)) ?? "")
+        fullDescription = field(.fullDescription, production?.fullDescription,
+                                (try? c.decodeIfPresent(String.self, forKey: .fullDescription)) ?? "")
+        cast = field(.cast, production?.cast, (try? c.decodeIfPresent(String.self, forKey: .cast)) ?? "")
+        castList = field(.castList, production?.castList,
+                         ((try? c.decodeIfPresent(Lossy<CastMember>.self, forKey: .castList))?.elements ?? [])
+                             .filter { !$0.name.isEmpty })
+        isFree = field(.isFree, production?.isFree, (try? c.decodeIfPresent(Bool.self, forKey: .isFree)) ?? false)
         // An empty string is the scrapers' own "unset" (`make_show` starts
         // from ""), so it takes the same fallback as an absent key.
-        source = Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .source)) ?? "ucb_ny"
-        org = Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .org)) ?? "UCB"
-        city = Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .city)) ?? "New York"
+        source = field(.source, production?.source,
+                       Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .source)) ?? "ucb_ny")
+        org = field(.org, production?.org,
+                    Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .org)) ?? "UCB")
+        city = field(.city, production?.city,
+                     Self.nonEmpty(try? c.decodeIfPresent(String.self, forKey: .city)) ?? "New York")
 
         let tz = City(rawValue: city)?.timeZone ?? .newYork
         startDate = start.flatMap { DateUtils.parse($0, in: tz) }
         endDate = end.flatMap { DateUtils.parse($0, in: tz) }
         dayKey = startDate.map { DateUtils.dayKey($0, in: tz) } ?? "tba"
-        searchHay = (title + " " + excerpt + " " + comedyTypes.joined(separator: " "))
-            .folding(options: .diacriticInsensitive, locale: .current).lowercased()
-        searchBytes = Array(searchHay.utf8)
+        if let production, !c.contains(.title), !c.contains(.excerpt), !c.contains(.comedyTypes) {
+            searchHay = production.searchHay
+            searchBytes = production.searchBytes
+        } else {
+            searchHay = (title + " " + excerpt + " " + comedyTypes.joined(separator: " "))
+                .folding(options: .diacriticInsensitive, locale: .current).lowercased()
+            searchBytes = Array(searchHay.utf8)
+        }
     }
 
     private static func nonEmpty(_ s: String?) -> String? {
@@ -260,17 +329,27 @@ extension Show {
             let body = String(source[..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
             // The cast is only the label's own paragraph — descriptions keep
             // their paragraph breaks now, and copy after the lineup (ticket
-            // prices etc.) must not leak into the Cast section.
-            let inline = String(source[r.upperBound...])
-                .components(separatedBy: "\n").first?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (body, field.isEmpty ? inline : field)
+            // prices etc.) belongs to the body, not the Cast section.
+            var lines = source[r.upperBound...].components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }[...]
+            var inline = lines.popFirst() ?? ""
+            lines = lines.drop(while: \.isEmpty)
+            // Two teams billed over three lines: "Reunion Tour", "&", "Mom's World".
+            if lines.first == "&" {
+                lines = lines.dropFirst().drop(while: \.isEmpty)
+                if let second = lines.popFirst() { inline += " & " + second }
+            }
+            // The rule that usually closes the lineup would be left dangling.
+            let rest = lines.drop { $0.allSatisfy { "-–—".contains($0) } }
+                .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            return ([body, rest].filter { !$0.isEmpty }.joined(separator: "\n\n"),
+                    field.isEmpty ? inline : field)
         }
         return (source, field)
     }
 
-    /// Body copy for the detail page — the description with any "Featuring: …"
-    /// lineup removed (it's shown separately). Falls back to the excerpt.
+    /// Body copy for the detail page — the description with only the
+    /// "Featuring: …" lineup removed (it's shown separately). Falls back to the excerpt.
     var detailText: String { detailParts.body }
 
     /// The lineup for the dedicated Cast section. Empty when unknown.
@@ -293,8 +372,9 @@ extension Show {
     /// entries that don't look like names (too long/short) are dropped.
     /// Used as a fallback when the page had no structured cast links.
     var castMembers: [String] {
-        guard hasCast else { return [] }
-        let unified = castLine
+        let line = castLine
+        guard !line.isEmpty else { return [] }
+        let unified = line
             .replacingOccurrences(of: #"\([^)]*\)"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"\s*&\s*"#, with: ", ", options: .regularExpression)
             .replacingOccurrences(of: #",?\s+and\s+"#, with: ", ", options: .regularExpression)

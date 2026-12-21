@@ -373,13 +373,13 @@ func testLossyPayloadDecoding() {
                "one malformed show drops, the rest decode")
 
     // Multi-paragraph description: the Cast section takes only the
-    // "Featuring:" paragraph; later copy (ticket prices) stays out, and the
-    // body ends cleanly before the lineup.
+    // "Featuring:" paragraph; later copy (ticket prices) stays in the body.
     let descRaw: [String: Any] = ["title": "T", "source": "ucb_ny", "city": "New York",
         "description": "Body para one.\n\nBody para two.\n\nFeaturing: Ana One, Ben Two\n\nIn-person tickets are $15."]
     let descData = try! JSONSerialization.data(withJSONObject: descRaw)
     if let show = try? JSONDecoder().decode(Show.self, from: descData) {
-        checkEqual(show.detailText, "Body para one.\n\nBody para two.", "body keeps its paragraphs, ends before the lineup")
+        checkEqual(show.detailText, "Body para one.\n\nBody para two.\n\nIn-person tickets are $15.",
+                   "body keeps its paragraphs and what follows the lineup")
         checkEqual(show.castLine, "Ana One, Ben Two", "cast bounded at its own paragraph")
     } else {
         check(false, "description fixture decodes")
@@ -442,6 +442,17 @@ func testTicketBasics() {
     check(dated.isPast(now: start.addingTimeInterval(3 * 3600 + 1)), "past three hours it is")
     check(!sid.isPast(now: .distantFuture), "the student ID never expires")
     check(!undated.isPast(now: .distantFuture), "an undated ticket is never auto-expired")
+    // The wallet found in tickets.json: ours, or one iCloud brought.
+    checkEqual(SavedWallet.decide(signedOut: true, savedIsEmpty: false, holdsTickets: false), .discard,
+               "after a sign-out another device's tickets are ignored")
+    checkEqual(SavedWallet.decide(signedOut: true, savedIsEmpty: true, holdsTickets: true), .discard,
+               "…whatever is held, and nothing is pushed back")
+    checkEqual(SavedWallet.decide(signedOut: false, savedIsEmpty: false, holdsTickets: false), .adopt,
+               "a device that never signed in adopts the iCloud wallet")
+    checkEqual(SavedWallet.decide(signedOut: false, savedIsEmpty: false, holdsTickets: true), .adopt,
+               "new tickets replace the ones held")
+    checkEqual(SavedWallet.decide(signedOut: false, savedIsEmpty: true, holdsTickets: true), .keepOurs,
+               "an empty wallet doesn't erase the one held")
     check(dated.venue?.id == "ucb_la" && undated.venue?.id == "ucb_ny", "venue resolves by source")
 }
 
@@ -454,6 +465,21 @@ func testShowTextAnchors() {
     let cast = show(["title": "C", "source": "ucb_ny", "city": "New York",
                      "description": "A show.\n\nCast: Ana One & Ben Two"])
     checkEqual(cast.castMembers, ["Ana One", "Ben Two"], "a real Cast: label still splits")
+
+    // Copy after the lineup stays on the page, without the rule that closed it.
+    func parts(_ description: String) -> [String] {
+        let s = show(["title": "D", "source": "ucb_la", "city": "Los Angeles", "description": description])
+        return [s.detailText, s.castLine]
+    }
+    checkEqual(parts("A show.\n\n——\n\nFeaturing: TBA\n\n—\n\nTickets are $5.\n\nUnder 17s need an adult."),
+               ["A show.\n\n——\n\nTickets are $5.\n\nUnder 17s need an adult.", "TBA"],
+               "a dash line after the lineup is dropped, the rest kept")
+    checkEqual(parts("Cast: Ana One\n\nDoors at 7."), ["Doors at 7.", "Ana One"],
+               "a label at the very start leaves no blank lines")
+    checkEqual(parts("A show.\n\nCast: Ana One"), ["A show.", "Ana One"], "nothing after the lineup")
+    checkEqual(parts("A show.\n\nCast: Ana One\n\n—-\n"), ["A show.", "Ana One"], "only a rule after the lineup")
+    checkEqual(parts("A show.\n\nFeaturing:\n\nReunion Tour\n\n&\n\nMom’s World\n\n—-\n\nTeams"),
+               ["A show.\n\nTeams", "Reunion Tour & Mom’s World"], "a billing split around a lone & is one lineup")
 
     // The time regex needs a trailing boundary: "10:00 amazing" is no time.
     let amazing = show(["title": "A", "source": "ucb_ny", "city": "New York",
@@ -488,6 +514,7 @@ func testDateUtils() {
     check(DateUtils.parse("2026-08-29T12:00:00+00:00", in: chicago) == nil, "an offset -> nil")
     check(DateUtils.parse("2026-08-29T12:00:00.500", in: chicago) == nil, "fractional seconds -> nil")
     check(DateUtils.parse("2026-08-29T12:00:00", in: City.online.timeZone) != nil, "the Online zone parses")
+    testDateFastPath()
     check(DateUtils.parseTimestamp("2026-07-22T14:22:17.189113+00:00") != nil,
           "python 6-digit microseconds timestamp accepted")
     check(DateUtils.parseTimestamp("2026-07-22T14:22:17+00:00") != nil, "plain ISO accepted")
@@ -499,6 +526,44 @@ func testDateUtils() {
     let lateUTC = DateUtils.parseTimestamp("2026-08-02T03:00:00+00:00")!
     checkEqual(DateUtils.dayKey(lateUTC, in: TimeZone(identifier: "America/Los_Angeles")!),
                "2026-08-01", "dayKey respects venue zone across midnight UTC")
+}
+
+/// `DateUtils.parseFixed` stands in for the formatter, so it has to agree with
+/// it wherever it answers, and to answer for every real date.
+func testDateFastPath() {
+    let times = ["", "T00:00:00", "T01:30:00", "T02:30", "T03:00:00", "T12:15:30", "T23:59:59"]
+    for zone in Set(City.allCases.map(\.timeZone)) {
+        func formatter(_ format: String) -> DateFormatter {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = zone
+            f.dateFormat = format
+            return f
+        }
+        let byLength = [10: formatter("yyyy-MM-dd"), 16: formatter("yyyy-MM-dd'T'HH:mm"),
+                        19: formatter("yyyy-MM-dd'T'HH:mm:ss")]
+        var wrong: [String] = []
+        for year in 2025...2028 {
+            for month in 1...12 {
+                for day in 1...31 {
+                    for time in times {
+                        let value = String(format: "%04d-%02d-%02d", year, month, day) + time
+                        let want = byLength[value.count]!.date(from: value)
+                        if DateUtils.parseFixed(value, in: zone) != want { wrong.append(value) }
+                    }
+                }
+            }
+        }
+        check(wrong.isEmpty, "date parsing matches DateFormatter in \(zone.identifier) \(wrong.prefix(5))")
+    }
+    let ny = City.newYork.timeZone
+    check(DateUtils.parse("2028-02-29", in: ny) != nil, "Feb 29 in a leap year")
+    for bad in ["2027-02-29", "2026-02-30T20:00:00", "2026-03-08T02:30:00", "2026-08-01T24:00:00",
+                "2026-08-01T20:60:00", "2026-08-01T20:00:00Z", "2026-08-01T20:00:00.5", "2026-08-01T20", ""] {
+        checkEqual(DateUtils.parse(bad, in: ny), nil, "no date from \"\(bad)\"")
+    }
+    checkEqual(DateUtils.parse("2026-11-01T01:30:00", in: ny), DateUtils.parseTimestamp("2026-11-01T06:30:00Z"),
+               "the hour that repeats in autumn is the second one")
 }
 
 func testFiltersDecoding() {
@@ -620,6 +685,7 @@ struct LogicTests {
         testPickedTheaterWithNoClasses()
         testClassSourceFreshness()
         testClassAlertTargets()
+        testClassAlertClasses()
         testClassesStaleness()
         testInstructorLinks()
         testShowSearchByteParity()
@@ -628,7 +694,13 @@ struct LogicTests {
         testPastShowsPruned()
         testReconcileFilters()
         await testTalentDirectory()
+        testCastMatching()
+        testShowsV2Decoding()
         await testInitialFeedLoading()
+        await testUnchangedFeeds()
+        await testShowsFallback()
+        await testDailyTalent()
+        await testFollowPublish()
         print(failures == 0 ? "\nALL SWIFT LOGIC TESTS PASSED" : "\n\(failures) FAILURE(S)")
         exit(failures == 0 ? 0 : 1)
     }
@@ -780,32 +852,36 @@ func testClassAlertTargets() {
 
     // Resolving a provisional target from the alert record's fields.
     let provisional = ClassAlertTarget(school: "ucb_ny", isProvisional: true)
-    let resolved = provisional.resolved(school: "ucb_la", classIDs: " ucb_la/41719 , ,",
-                                        pushBody: "Advanced Study: Harold\nwith Jane Doe · Workshop")
+    let resolved = provisional.resolved(school: "ucb_la", classIDs: " ucb_la/41719 , ,")
     checkEqual(resolved.id, provisional.id, "resolving keeps the tap's id")
     check(!resolved.isProvisional, "a resolved target is no longer provisional")
     checkEqual(resolved.school, "ucb_la", "the record's school wins over the inferred one")
     checkEqual(resolved.classIDs, ["ucb_la/41719"], "class ids are trimmed, empty entries dropped")
-    checkEqual(resolved.titleHint, "Advanced Study: Harold", "the hint is the body's first line")
-    let failed = provisional.resolved(school: nil, classIDs: nil, pushBody: nil)
+    let failed = provisional.resolved(school: nil, classIDs: nil)
     checkEqual(failed.school, "ucb_ny", "a failed fetch keeps the inferred school")
     checkEqual(failed.classIDs, [], "...with no class ids")
-    checkEqual(failed.titleHint, nil, "...and no hint")
-    checkEqual(provisional.resolved(school: "  ", classIDs: "", pushBody: "  \n").school, "ucb_ny",
+    checkEqual(provisional.resolved(school: "  ", classIDs: "").school, "ucb_ny",
                "a blank record school falls back to the inferred one")
-    checkEqual(provisional.resolved(school: nil, classIDs: "ucb_ny/1,ucb_ny/2", pushBody: nil).classIDs,
+    checkEqual(provisional.resolved(school: nil, classIDs: "ucb_ny/1,ucb_ny/2").classIDs,
                ["ucb_ny/1", "ucb_ny/2"], "a flood summary keeps every id")
     check(ClassAlertTarget(school: "ucb_ny") != ClassAlertTarget(school: "ucb_ny"),
           "two taps on the same alert are distinct targets")
 
     // The record's listing url: what opens when the class isn't in the feed.
     func listing(_ field: String?) -> ClassAlertTarget {
-        provisional.resolved(school: "ucb_la", classIDs: "ucb_la/41719", pushBody: "Harold", url: field)
+        provisional.resolved(school: "ucb_la", classIDs: "ucb_la/41719", url: field)
     }
     checkEqual(listing("https://ucbcomedy.com/class/41719").url?.absoluteString,
                "https://ucbcomedy.com/class/41719", "an https listing url is kept")
-    checkEqual(listing("http://example.com/classes?id=7").url?.absoluteString,
-               "http://example.com/classes?id=7", "an http listing url is kept")
+    checkEqual(listing("http://magnettheater.com/classes?id=7").url?.absoluteString,
+               "http://magnettheater.com/classes?id=7", "an http listing url is kept")
+    for host in ["ucbcomedy.com", "www.ucbcomedy.com", "magnettheater.com", "www.crowdwork.com",
+                 "www.secondcity.com", "www.wgimprovschool.com", "www.brooklyncc.com", "WWW.CrowdWork.com"] {
+        check(listing("https://\(host)/x").url != nil, "a listing on \(host) opens")
+    }
+    for host in ["example.com", "ucbcomedy.com.evil.com", "evilucbcomedy.com", "ucbcomedy.com@evil.com"] {
+        checkEqual(listing("https://\(host)/x").url, nil, "a listing on \(host) doesn't")
+    }
     checkEqual(listing("  https://ucbcomedy.com/class/41719 \n").url?.absoluteString,
                "https://ucbcomedy.com/class/41719", "the listing url is trimmed")
     checkEqual(listing("HTTPS://ucbcomedy.com/x").url?.absoluteString, "HTTPS://ucbcomedy.com/x",
@@ -819,32 +895,10 @@ func testClassAlertTargets() {
     checkEqual(linked.id, provisional.id, "a listing url leaves the tap's id alone")
     checkEqual(linked.school, "ucb_la", "...and the school")
     checkEqual(linked.classIDs, ["ucb_la/41719"], "...and the class ids")
-    checkEqual(linked.titleHint, "Harold", "...and the hint")
     check(!linked.isProvisional, "...and is resolved")
     checkEqual(resolved.url, nil, "a record without a url resolves to none")
     checkEqual(failed.url, nil, "a failed fetch has no url")
     checkEqual(provisional.url, nil, "a provisional target has no url")
-
-    // Alert age: only a fresh alert's missing class is worth waiting for.
-    let sent = fixedNow.addingTimeInterval(-5 * 60)
-    checkEqual(provisional.resolved(school: nil, classIDs: "ucb_ny/1", pushBody: nil,
-                                    alertedAt: sent).alertedAt,
-               sent, "resolving carries the record's creation date")
-    checkEqual(failed.alertedAt, nil, "a failed fetch has no send time")
-    let window: TimeInterval = 30 * 60
-    check(ClassAlertTarget(school: "ucb_ny", alertedAt: sent).isRecent(now: fixedNow, within: window),
-          "a 5-minute-old alert is recent")
-    check(ClassAlertTarget(school: "ucb_ny", alertedAt: fixedNow.addingTimeInterval(-window))
-            .isRecent(now: fixedNow, within: window),
-          "exactly the window is still recent")
-    check(!ClassAlertTarget(school: "ucb_ny", alertedAt: fixedNow.addingTimeInterval(-19 * 86_400))
-            .isRecent(now: fixedNow, within: window),
-          "a weeks-old alert is not recent (its class has likely left the feed)")
-    check(ClassAlertTarget(school: "ucb_ny", alertedAt: fixedNow.addingTimeInterval(60))
-            .isRecent(now: fixedNow, within: window),
-          "a send time just ahead of a slow device clock is recent")
-    check(!ClassAlertTarget(school: "ucb_ny").isRecent(now: fixedNow, within: window),
-          "an unknown send time is not recent")
 
     // Finding the class a target names.
     let store = ClassesStore()
@@ -888,6 +942,30 @@ func testClassAlertTargets() {
     ]))
     check(store.item(for: ClassAlertTarget(school: "ucb_ny", classIDs: ["ucb_ny/44239"])) == nil,
           "an ambiguous Arlo EventID cannot open another campus's class")
+}
+
+@MainActor
+func testClassAlertClasses() {
+    let store = ClassesStore()
+    store.apply(classesPayload([
+        ["id": "io_chicago/2", "title": "Level 2", "source": "io_chicago", "city": "Chicago", "start": "2026-08-09"],
+        ["id": "io_chicago/1", "title": "Level 1", "source": "io_chicago", "city": "Chicago", "start": "2026-08-02"],
+        ["id": "io_chicago/3", "title": "Level 3", "source": "io_chicago", "city": "Chicago", "start": "2026-08-16"],
+        ["id": "ucb_ny/43407", "title": "Improv 201", "source": "ucb_ny", "city": "New York"],
+    ]))
+    func ids(_ school: String?, _ classIDs: [String]) -> [String] {
+        store.classes(for: ClassAlertTarget(school: school, classIDs: classIDs)).map(\.rawID)
+    }
+    checkEqual(ids("io_chicago", ["io_chicago/3", "io_chicago/1", "io_chicago/1"]), ["io_chicago/1", "io_chicago/3"],
+               "a summary alert finds the classes it names, by date")
+    checkEqual(ids("io_chicago", ["io_chicago/3", "io_chicago/99"]), ["io_chicago/3"], "…those in the feed")
+    checkEqual(ids("io_chicago", []), ["io_chicago/1", "io_chicago/2", "io_chicago/3"],
+               "an alert naming no class gives its school's")
+    checkEqual(ids("io_chicago", ["io_chicago/98", "io_chicago/99"]).count, 3,
+               "…as does one whose classes aren't in the feed yet")
+    checkEqual(ids("ucb_ny", ["43407"]), ["ucb_ny/43407"], "a bare legacy id resolves within its school")
+    checkEqual(ids("nowhere", ["nowhere/1"]), [], "an unknown school has none")
+    checkEqual(ids(nil, []), [], "nor does an alert with nothing to go on")
 }
 
 @MainActor
@@ -1183,6 +1261,7 @@ private final class StoreFeedProbe {
     private let lock = NSLock()
     private var pending: [URLProtocol] = []
     private var policies: [URLRequest.CachePolicy] = []
+    private(set) var urls: [URL] = []
 
     var requests: [URLRequest.CachePolicy] {
         lock.lock()
@@ -1194,6 +1273,7 @@ private final class StoreFeedProbe {
         lock.lock()
         pending.append(request)
         policies.append(request.request.cachePolicy)
+        urls.append(request.request.url!)
         lock.unlock()
     }
 
@@ -1203,7 +1283,7 @@ private final class StoreFeedProbe {
         lock.unlock()
     }
 
-    func finish(data: Data? = nil, error: Error? = nil) {
+    func finish(data: Data? = nil, status: Int = 200, error: Error? = nil) {
         lock.lock()
         let requests = pending
         pending.removeAll()
@@ -1212,7 +1292,7 @@ private final class StoreFeedProbe {
             if let error {
                 request.client?.urlProtocol(request, didFailWithError: error)
             } else {
-                let response = HTTPURLResponse(url: request.request.url!, statusCode: 200,
+                let response = HTTPURLResponse(url: request.request.url!, statusCode: status,
                                                httpVersion: nil, headerFields: nil)!
                 request.client?.urlProtocol(request, didReceive: response, cacheStoragePolicy: .notAllowed)
                 request.client?.urlProtocol(request, didLoad: data!)
@@ -1321,6 +1401,7 @@ func testInitialFeedLoading() async {
         StoreFeedProtocol.register(probe, for: url)
         defer {
             StoreFeedProtocol.register(nil, for: url)
+            UserDefaults.standard.removeObject(forKey: "lastFetched/\(cacheName)")
             try? FileManager.default.removeItem(at: AppSupport.file(cacheName))
         }
         switch kind {
@@ -1349,5 +1430,347 @@ func testInitialFeedLoading() async {
                                    isLoaded: { store.phase == .loaded && store.allPeople.count == 1 && store.loaded },
                                    isOffline: { store.phase == .offline && store.allPeople.count == 1 && store.loaded })
         }
+    }
+}
+
+// MARK: Unchanged feeds, the older shows feed, and how often to look
+
+/// One stubbed feed: its session, cache file and request log.
+@MainActor
+private final class StubFeed {
+    let probe = StoreFeedProbe()
+    let url: URL
+    let olderURL: URL
+    let cacheName = "logic_tests.\(UUID().uuidString).cache.json"
+    private let session: URLSession
+    private var answered = 0
+
+    init() {
+        url = URL(string: "https://improv-tests.invalid/\(cacheName)/feed")!
+        olderURL = URL(string: "https://improv-tests.invalid/\(cacheName)/older")!
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StoreFeedProtocol.self]
+        session = URLSession(configuration: configuration)
+        StoreFeedProtocol.register(probe, for: url)
+        StoreFeedProtocol.register(probe, for: olderURL)
+    }
+
+    var cache: URL { AppSupport.file(cacheName) }
+
+    func service<Payload>(withOlder: Bool = false) -> FeedService<Payload> {
+        FeedService(feed: url, fallbackFeed: withOlder ? olderURL : nil, cacheName: cacheName, session: session)
+    }
+
+    /// Run `load`, answering the request it makes.
+    func answer(_ data: Data = Data(), status: Int = 200, error: Error? = nil,
+                to load: @escaping @MainActor () async -> Void) async {
+        let task = Task { await load() }
+        await reply(data, status: status, error: error)
+        await task.value
+    }
+
+    func reply(_ data: Data = Data(), status: Int = 200, error: Error? = nil) async {
+        answered += 1
+        await waitForFeedRequests(answered, probe: probe, label: "stub feed")
+        probe.finish(data: data, status: status, error: error)
+    }
+
+    func remove() {
+        session.invalidateAndCancel()
+        StoreFeedProtocol.register(nil, for: url)
+        StoreFeedProtocol.register(nil, for: olderURL)
+        UserDefaults.standard.removeObject(forKey: "lastFetched/\(cacheName)")
+        try? FileManager.default.removeItem(at: cache)
+    }
+}
+
+private let offline = URLError(.notConnectedToInternet)
+
+@MainActor
+func testUnchangedFeeds() async {
+    let feed = StubFeed()
+    defer { feed.remove() }
+    let one = Data(#"{"shows":[{"title":"One","source":"ucb_ny","city":"New York","start":"2026-08-01T20:00:00"}]}"#.utf8)
+    let two = Data(#"{"shows":[{"title":"Two","source":"ucb_ny"}]}"#.utf8)
+    let store = ShowsStore(service: feed.service())
+    store.now = { fixedNow }
+    await feed.answer(one) { await store.refreshIfStale() }
+    checkEqual(store.feedVersion, 1, "the first load is applied")
+    await feed.answer(one) { await store.refresh() }
+    checkEqual(store.feedVersion, 1, "identical bytes are not applied again")
+    checkEqual(store.phase, .loaded, "…and count as loaded")
+    await feed.answer(error: offline) { await store.refresh() }
+    checkEqual(store.phase, .offline, "a failure after that is offline")
+    await feed.answer(one) { await store.refreshIfStale() }
+    checkEqual(store.phase, .loaded, "identical bytes end an offline spell")
+    checkEqual(store.feedVersion, 1, "…still without an apply")
+    await feed.answer(two) { await store.refresh() }
+    checkEqual(store.allShows.map(\.title), ["Two"], "changed bytes are applied")
+    checkEqual(store.feedVersion, 2, "…once")
+
+    let first = Task { await store.refresh() }
+    let second = Task { await store.refresh() }
+    await feed.reply(two)
+    await first.value
+    await second.value
+    checkEqual(feed.probe.requests.count, 6, "two pulls at once share a request")
+
+    // A day turning while the feed stays the same still moves "Today" on.
+    await feed.answer(one) { await store.refresh() }
+    checkEqual(store.sections(theaters: []).count, 1, "sections are built")
+    let version = store.feedVersion
+    await store.refreshIfStale()
+    checkEqual(store.feedVersion, version, "a check on the same day changes nothing")
+    store.now = { DateUtils.parse("2026-08-01T00:05:00", in: City.newYork.timeZone)! }
+    let builds = store.sectionBuildCount
+    await store.refreshIfStale()
+    checkEqual(store.feedVersion, version + 1, "a venue's midnight refreshes the list")
+    _ = store.sections(theaters: [])
+    checkEqual(store.sectionBuildCount, builds + 1, "…and rebuilds its sections")
+    await store.refreshIfStale()
+    checkEqual(store.feedVersion, version + 1, "…once")
+    checkEqual(feed.probe.requests.count, 7, "…without asking the server")
+
+    // Last night's show outlives midnight by its grace, then goes, though no
+    // later midnight or new feed prompts it.
+    let late = StubFeed()
+    defer { late.remove() }
+    let la = City.losAngeles.timeZone
+    let night = Data(#"{"shows":[{"title":"Late","source":"ucb_la","city":"Los Angeles","start":"2026-08-01T20:00:00"},{"title":"Next","source":"ucb_la","city":"Los Angeles","start":"2026-08-02T20:00:00"}]}"#.utf8)
+    let listed = { (store: ShowsStore) in store.sections(theaters: []).flatMap(\.shows).map(\.title) }
+    for pull in [false, true] {
+        let label = pull ? "a pull" : "a check"
+        let store = ShowsStore(service: late.service())
+        store.now = { DateUtils.parse("2026-08-02T00:30:00", in: la)! }
+        await late.answer(night) { await store.refresh() }
+        checkEqual(listed(store), ["Late", "Next"], "a show is still listed just past midnight")
+        store.now = { DateUtils.parse("2026-08-02T10:00:00", in: la)! }
+        let version = store.feedVersion
+        if pull { await late.answer(night) { await store.refresh() } } else { await store.refreshIfStale() }
+        checkEqual(store.feedVersion, version + 1, "\(label) the next morning refreshes the list")
+        checkEqual(listed(store), ["Next"], "…without last night's show")
+        await store.refreshIfStale()
+        checkEqual(store.feedVersion, version + 1, "…once")
+    }
+
+    // Bytes equal to a saved file this version can't read are not "unchanged".
+    let unreadable = StubFeed()
+    defer { unreadable.remove() }
+    try! Data("{}".utf8).write(to: unreadable.cache)
+    let blank = ShowsStore(service: unreadable.service())
+    await unreadable.answer(Data("{}".utf8)) { await blank.refresh() }
+    if case .failed = blank.phase { check(true, "an unreadable saved feed is decoded again") }
+    else { check(false, "an unreadable saved feed is decoded again: got \(blank.phase)") }
+    await unreadable.answer(two) { await blank.refresh() }
+    checkEqual(blank.allShows.map(\.title), ["Two"], "…and replaced by a good one")
+}
+
+@MainActor
+func testShowsFallback() async {
+    let v1 = Data(#"{"shows":[{"title":"One","source":"ucb_ny"}]}"#.utf8)
+    let v2 = Data(#"{"version":2,"productions":[{"title":"One","source":"ucb_ny"}],"shows":[{"p":0},{"p":0,"slug":"b"}]}"#.utf8)
+    let broken = Data(#"{"version":2,"productions":[{"title":"One"}],"shows":[{"p":1}]}"#.utf8)
+    let feed = StubFeed()
+    defer { feed.remove() }
+    let store = ShowsStore(service: feed.service(withOlder: true))
+    for (label, data, status) in [("a missing", Data(), 404), ("an unreadable", broken, 200)] {
+        let before = feed.probe.urls.count
+        let load = Task { await store.refresh() }
+        await feed.reply(data, status: status)
+        await feed.reply(v1)
+        await load.value
+        checkEqual(Array(feed.probe.urls.dropFirst(before)), [feed.url, feed.olderURL],
+                   "\(label) v2 feed falls back to shows.json")
+        check(store.phase == .loaded && store.allShows.count == 1, "…which loads")
+    }
+    checkEqual(store.feedVersion, 1, "the same fallback again is unchanged")
+
+    let asked = feed.probe.urls.count
+    await feed.answer(error: offline) { await store.refresh() }
+    await feed.answer(status: 503) { await store.refresh() }
+    checkEqual(feed.probe.urls.count, asked + 2, "a network or server error is not tried twice")
+    checkEqual(store.phase, .offline, "…and is offline")
+
+    await feed.answer(v2) { await store.refresh() }
+    checkEqual(store.allShows.count, 2, "v2 takes over once it is published")
+    checkEqual(feed.probe.urls.last, feed.url, "…with no second request")
+
+    // Either form may be on disk from the last launch.
+    for (label, data, count) in [("v1", v1, 1), ("v2", v2, 2)] {
+        try! data.write(to: feed.cache)
+        let relaunched = ShowsStore(service: feed.service(withOlder: true))
+        await feed.answer(error: offline) { await relaunched.refreshIfStale() }
+        check(relaunched.phase == .offline && relaunched.allShows.count == count, "a saved \(label) feed opens offline")
+    }
+}
+
+@MainActor
+func testDailyTalent() async {
+    let feed = StubFeed()
+    defer { feed.remove() }
+    let people = talentPayload([["name": "Test Person", "slug": "test-person"]])
+    await feed.answer(people) { await TalentStore(service: feed.service()).refreshIfStale() }
+
+    let relaunched = TalentStore(service: feed.service())
+    await relaunched.refreshIfStale()
+    check(relaunched.loaded && relaunched.phase == .loaded, "a relaunch the same day opens the saved directory")
+    checkEqual(feed.probe.requests.count, 1, "…without asking for it again")
+    await feed.answer(people) { await relaunched.refresh() }
+    checkEqual(feed.probe.requests.last, .reloadRevalidatingCacheData, "a pull still asks")
+
+    await feed.answer(error: offline) { await relaunched.refresh() }
+    await feed.answer(people) { await TalentStore(service: feed.service()).refreshIfStale() }
+    checkEqual(feed.probe.requests.count, 4, "a failed fetch is retried, by the next launch too")
+
+    try! FileManager.default.removeItem(at: feed.cache)
+    let missing = TalentStore(service: feed.service())
+    await feed.answer(people) { await missing.refreshIfStale() }
+    check(missing.loaded, "a missing saved directory is fetched however recent the last fetch")
+    try! Data("{}".utf8).write(to: feed.cache)
+    let unreadable = TalentStore(service: feed.service())
+    await feed.answer(people) { await unreadable.refreshIfStale() }
+    check(unreadable.loaded, "…and so is an unreadable one")
+}
+
+@MainActor
+func testFollowPublish() async {
+    let feed = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).classes.json")
+    let cacheName = "logic_tests.\(UUID().uuidString).cache.json"
+    defer {
+        try? FileManager.default.removeItem(at: feed)
+        try? FileManager.default.removeItem(at: AppSupport.file(cacheName))
+    }
+    func publish(hour: Int, ids: [String]) {
+        let items = ids.map { ["id": $0, "title": $0, "source": "magnet"] }
+        let payload: [String: Any] = ["generated_at": "2026-07-31T\(hour):00:00+00:00", "classes": items]
+        try! JSONSerialization.data(withJSONObject: payload).write(to: feed)
+    }
+    let store = ClassesStore(service: FeedService(feed: feed, cacheName: cacheName))
+    var waits: [Duration] = []
+    var duringWait: [Duration: () -> Void] = [:]
+    store.sleep = { waits.append($0); duringWait[$0]?() }
+
+    publish(hour: 10, ids: ["magnet/1"])
+    await store.refresh()
+    await store.followPublish().value
+    checkEqual(waits, [.zero, .seconds(120)], "with nothing new it looks twice and stops")
+
+    waits = []
+    publish(hour: 11, ids: ["magnet/1", "magnet/2"])
+    await store.followPublish().value
+    checkEqual(waits, [.zero], "a newer publish ends it at once")
+    checkEqual(store.allClasses.count, 2, "…with the new class listed")
+
+    waits = []
+    let target = ClassAlertTarget(school: "magnet", classIDs: ["magnet/3"])
+    duringWait[.seconds(30)] = { publish(hour: 12, ids: ["magnet/2"]) }
+    duringWait[.seconds(60)] = { publish(hour: 13, ids: ["magnet/2", "magnet/3"]) }
+    await store.followPublish(until: target, delays: [.seconds(30), .seconds(60), .seconds(90)]).value
+    checkEqual(waits, [.seconds(30), .seconds(60)], "with a target it goes on until that class is listed")
+
+    waits = []
+    store.sleep = { waits.append($0); try await Task.sleep(for: $0) }
+    let replaced = store.followPublish(until: ClassAlertTarget(school: "magnet", classIDs: ["magnet/9"]),
+                                       delays: [.seconds(600)])
+    while waits.isEmpty { await Task.yield() }
+    publish(hour: 14, ids: ["magnet/9"])
+    let latest = store.followPublish(delays: [])
+    await replaced.value
+    await latest.value
+    checkEqual(store.allClasses.count, 2, "a second alert replaces the wait, which ends without a refresh")
+}
+
+// MARK: Who is in a show, and the v2 shows feed
+
+func testCastMatching() {
+    func row(_ title: String, _ start: String, _ fields: [String: Any]) -> Show {
+        show(["title": title, "source": "ucb_ny", "city": "New York", "slug": title, "start": start]
+            .merging(fields) { $1 })
+    }
+    let text = ["description": "A show.\n\nFeaturing: Ana Óne & Ben Two"]
+    let shows = [
+        row("late", "2026-08-09T20:00:00", text),
+        row("linked", "2026-08-05T20:00:00", ["cast_members": [["name": "A. One", "slug": "ana-one"]]]),
+        row("early", "2026-08-02T20:00:00", text),
+        row("other cast", "2026-08-03T20:00:00", text.merging(["cast": "Cy Three"]) { $1 }),
+        row("named link", "2026-08-04T20:00:00", ["cast_members": [["name": "Ana One"]]]),
+        row("undated", "", text),
+        row("nobody", "2026-08-01T20:00:00", ["description": "Ana One wrote this."]),
+    ]
+    func titles(_ slug: String, _ name: String) -> [String] {
+        TalentPerson.shows(in: shows, featuring: slug, nameKey: TalentPerson.nameKey(name)).map(\.title)
+    }
+    checkEqual(titles("ana-one", "Ana One"), ["early", "named link", "linked", "late", "undated"],
+               "every performance billing a person, by slug or name, soonest first")
+    checkEqual(titles("cy-three", "Cy Three"), ["other cast"],
+               "the same description with another cast field is read anew")
+    checkEqual(titles("dee-four", "Dee Four"), [], "someone in none of them")
+}
+
+/// `docs/shows-v2.json` as the pipeline writes it, from `docs/shows.json`.
+private func v2Feed(from v1: Data) -> Data {
+    let own: Set<String> = ["slug", "start", "end", "has_time", "date_raw", "post_id", "url"]
+    func isDefault(_ value: Any) -> Bool {
+        value is NSNull || value as? String == "" || (value as? [Any])?.isEmpty == true
+            || (CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() && value as? Bool == false)
+    }
+    var feed = try! JSONSerialization.jsonObject(with: v1) as! [String: Any]
+    var productions: [[String: Any]] = [], places: [Data: Int] = [:]
+    feed["shows"] = (feed["shows"] as! [[String: Any]]).map { full -> [String: Any] in
+        let row = full.filter { $0.key != "detail_done" && !isDefault($0.value) }
+        let shared = row.filter { !own.contains($0.key) }
+        let key = try! JSONSerialization.data(withJSONObject: shared, options: .sortedKeys)
+        if places[key] == nil { places[key] = productions.count; productions.append(shared) }
+        return row.filter { own.contains($0.key) }.merging(["p": places[key]!]) { $1 }
+    }
+    feed["productions"] = productions
+    feed["version"] = 2
+    return try! JSONSerialization.data(withJSONObject: feed)
+}
+
+func testShowsV2Decoding() {
+    func decode(_ json: String) -> ShowsPayload? {
+        try? JSONDecoder().decode(ShowsPayload.self, from: Data(json.utf8))
+    }
+    let payload = decode(#"""
+    {"version":2,"generated_at":"2026-07-31T10:00:00+00:00","count":2,
+     "sources":[{"id":"ucb_la","org":"UCB","city":"Los Angeles","count":2,"ok":true}],
+     "productions":["junk",
+       {"title":"Harold Night","source":"ucb_la","org":"UCB","city":"Los Angeles","venue":"Franklin",
+        "comedy_types":["Improv"],"excerpt":"Teams","description":"Long","is_free":true}],
+     "shows":[{"p":1,"slug":"a","post_id":7,"start":"2026-08-01T20:00:00","has_time":true},
+              "junk",
+              {"p":1,"slug":"b","start":"2026-08-02T20:00:00","title":"Harold: Special","venue":"Annex","is_free":false}]}
+    """#)
+    let shows = payload?.shows ?? []
+    checkEqual(shows.map(\.id), ["ucb_la/a", "ucb_la/b"],
+               "v2 rows take their production's source; a malformed row drops")
+    checkEqual(shows.map(\.title), ["Harold Night", "Harold: Special"], "a row's own field wins")
+    checkEqual(shows.map(\.venue), ["Franklin", "Annex"], "…each one separately")
+    checkEqual(shows.map(\.isFree), [true, false], "…a false included")
+    checkEqual(shows.map(\.hasTime), [true, false], "a field in neither is the default")
+    checkEqual(shows.first?.startDate, DateUtils.parse("2026-08-01T20:00:00", in: City.losAngeles.timeZone),
+               "the start is read in the production's city")
+    checkEqual(shows.map(\.searchHay), ["harold night teams improv", "harold: special teams improv"],
+               "search text follows the row's own title")
+    checkEqual(payload?.sources?.map(\.id), ["ucb_la"], "the rest of the payload is as before")
+    for p in ["2", "-1", "0", "\"1\"", "null"] {
+        check(decode(#"{"productions":["junk",{"title":"T"}],"shows":[{"p":\#(p)}]}"#) == nil,
+              "a show naming production \(p) fails the feed")
+    }
+    check(decode(#"{"productions":[{"title":"T"}],"shows":[{"slug":"a"}]}"#) == nil, "…as does one naming none")
+
+    // The published feed, both ways.
+    let docs = URL(fileURLWithPath: "docs")
+    let v1 = try! Data(contentsOf: docs.appendingPathComponent("shows.json"))
+    let want = try! JSONDecoder().decode(ShowsPayload.self, from: v1)
+    func matches(_ data: Data) -> Bool {
+        guard let got = try? JSONDecoder().decode(ShowsPayload.self, from: data) else { return false }
+        return got.shows == want.shows && got.shows.map(\.id) == want.shows.map(\.id)
+            && got.generatedAt == want.generatedAt && got.count == want.count
+    }
+    check(!want.shows.isEmpty && matches(v2Feed(from: v1)), "the published feed decodes to the same shows as v2")
+    if let v2 = try? Data(contentsOf: docs.appendingPathComponent("shows-v2.json")) {
+        check(matches(v2), "docs/shows-v2.json agrees with docs/shows.json")
     }
 }

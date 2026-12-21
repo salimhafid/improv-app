@@ -1,5 +1,14 @@
 # TODO.md — open items, watchlist, and likely next steps
 
+## App 1.9.3 and the audit (2026-12-21)
+
+- [ ] **Submit 1.9.3 (37)** after 1.9.2 (36) is approved. Don't replace 1.9.2:
+      it restores the feeds for installed copies.
+- [ ] Decide on the CloudKit `_icloud` Create permission (CONTEXT.md, audit).
+- [ ] On a device: a real ticket QR still scans, Add to Wallet still works,
+      a real class alert arrives and opens its class.
+- [ ] Turn on Dependabot alerts for the repository.
+
 ## Redeployment after the repository was disabled (2026-12-21)
 
 See CONTEXT.md, "the GitHub repository was disabled".
@@ -104,8 +113,8 @@ Companion to [CONTEXT.md](CONTEXT.md). As of November 28, 2026, Improv
       with no Xcode account: `xcodebuild` signed and uploaded with an App
       Store Connect API key (`-authenticationKeyPath/-KeyID/-KeyIssuerID`
       with `-allowProvisioningUpdates`). The key is "Improv release (Claude
-      Code)", `JKR6582NNZ`, Admin, at
-      `~/.appstoreconnect/private_keys/AuthKey_JKR6582NNZ.p8` on that Mac.
+      Code)", (key id in the owner's private notes), Admin, at
+      `~/.appstoreconnect/private_keys/AuthKey_<key id>.p8` on that Mac.
       1.8.2 (32) was already live, so 1.8.3 is a new version
       (`d9d98096-92e3-424e-b7c7-6dfe3c0a8988`).
 - [x] **1.8.3 (33) submitted for review** 2026-11-28 at 19:52:07 UTC. App
@@ -367,11 +376,10 @@ that break the build.
       the bundle root and holds only the `CA_TITLE`/`CA_BODY` passthroughs
       that CloudKit pushes need. The first real `en.lproj` localisation must
       migrate that file or pushes lose their titles.
-- [ ] iCloud KVS **last-writer-wins ping-pong** for `tickets.json`: device B
-      signing out publishes an empty wallet, device A refuses it and re-pushes,
-      B re-adopts A's tickets into its hidden cache and arms reminders. Same
-      iCloud user, so harmless today; a real fix needs per-device tombstones.
-      Related: `pushFile` is not held back until the initial KVS sync, so a
+- [x] iCloud KVS **last-writer-wins ping-pong** for `tickets.json`: device B
+      signing out publishes an empty wallet and device A re-pushes its own. B
+      now ignores it (`ucbWalletSignedOut`) until its next confirmed sign-in.
+- [ ] `CloudSync.pushFile` is not held back until the initial KVS sync, so a
       heart in the first seconds after a fresh install can be overwritten by
       the cloud copy — needs a merge in `GoingStore.reloadFromCloud`.
 - [ ] **Mixed-city day sections** in the I'm-Going list take Today/Tomorrow

@@ -70,6 +70,29 @@ struct TalentPerson: Decodable, Identifiable, Hashable {
         groups.contains("la") ? "LA" : "New York"
     }
 
+    /// The shows whose cast includes this person, soonest first: an exact slug
+    /// match when the show has structured cast, a name match (`key` is their
+    /// `nameKey`) otherwise. Names have to be parsed out of the description by
+    /// regex, so a text shared by a run of performances is read once. Slow all
+    /// the same at feed scale; call it off the main actor.
+    static func shows(in shows: [Show], featuring slug: String, nameKey key: String) -> [Show] {
+        struct Billing: Hashable { let description, excerpt, cast: String }
+        var verdicts: [Billing: Bool] = [:]
+        func billed(_ show: Show) -> Bool {
+            show.castEntries.contains { $0.slug == slug || nameKey($0.name) == key }
+        }
+        return shows
+            .filter { show in
+                guard show.castList.isEmpty else { return billed(show) }
+                let text = Billing(description: show.fullDescription, excerpt: show.excerpt, cast: show.cast)
+                if let known = verdicts[text] { return known }
+                let verdict = billed(show)
+                verdicts[text] = verdict
+                return verdict
+            }
+            .sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) }
+    }
+
     /// Latin letters `diacriticInsensitive` folding leaves alone (they carry
     /// no combining mark). Without this the `[^a-z0-9 ]` strip below would
     /// turn "Søren" into "sren", and a cast line typed as "Soren" would miss.

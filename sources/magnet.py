@@ -16,7 +16,7 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
-from common import block_text, clean, fetch_html, local_today, make_class, make_show, safe_url
+from common import NotFound, block_text, clean, fetch_html, local_today, make_class, make_show, safe_url
 
 CAL = "https://magnettheater.com/calendar/month/?date=%04d-%02d-01"
 CLASS_INDEX = "https://magnettheater.com/class/all-classes-in-session/"
@@ -101,29 +101,42 @@ def _parse_month(html: str, year: int, month: int) -> list[dict]:
     return shows
 
 
-def detail(url: str) -> tuple[str, str, str | None, list[dict]] | None:
+# The theater's own logo or a theme graphic, not a show's artwork.
+_SITE_GRAPHIC = re.compile(r"/wp-content/themes/|/logo\.\w+$", re.I)
+
+
+def _artwork(url: str, soup: BeautifulSoup) -> str | None:
+    """A show page's artwork: its og:image, or since that tag went away (seen
+    December 2026) the image in the page's own header block."""
+    og = soup.select_one('meta[property="og:image"]')
+    sources = [og.get("content")] if og else []
+    sources += [img.get("src") for img in soup.select("div.show-header div.show-page-desc img")]
+    for src in sources:
+        # An empty value would resolve to the page's own address.
+        image = safe_url(urljoin(url, src.strip())) if src and src.strip() else ""
+        if image and not _SITE_GRAPHIC.search(image):
+            return image
+    return None
+
+
+def detail(url: str) -> tuple[str, str, str | None, list[dict]]:
     """Fetch a Magnet show page → (description, cast, hero image, structured
-    cast), or None when the fetch fails (so it's retried next run — the
-    calendar grid has no images at all, so the og:image here is each show's
-    only artwork and must not be cached away by one bad fetch). Cast isn't
-    structured on Magnet, so only description + og:image are returned. The
+    cast). A failed fetch raises, so it's retried next run: the calendar grid
+    has no images at all, so the one here is each show's only artwork and
+    must not be cached away by one bad fetch. Cast isn't structured on
+    Magnet, so only the description and the image are returned. The
     copy is the schema.org `itemprop="description"` paragraph; the wider
     #content fallback is cut before the address/ticket table. No whole-page
     fallback beyond that: nav/footer soup cached as a 'description' is worse
     than none."""
-    try:
-        soup = BeautifulSoup(fetch_html(url), "lxml")
-    except RuntimeError:
-        return None
+    soup = BeautifulSoup(fetch_html(url), "lxml")
     el = (soup.select_one('[itemprop="description"]') or soup.select_one("#content")
           or soup.select_one(".summary"))
     text = re.sub(r"^\s*About the Show\s*", "", clean(el.get_text(" "))) if el else ""
     cut = _ADDRESS.search(text) or _TICKET_TABLE.search(text)
     if cut:
         text = text[:cut.start()]
-    og = soup.select_one('meta[property="og:image"]')
-    image = safe_url(og.get("content")) if og else None
-    return text[:2000], "", image, []
+    return text[:2000], "", _artwork(url, soup), []
 
 
 def fetch(today: date | None = None) -> list[dict]:
@@ -230,8 +243,10 @@ def fetch_classes(today: date | None = None) -> list[dict]:
     for url in _discipline_urls(index_soup):
         try:
             soup = BeautifulSoup(fetch_html(url), "lxml")
-        except RuntimeError:
+        except NotFound:
             continue    # one dead discipline page must not sink the source
+        # Any other failure raises: publishing without that page's sections
+        # would drop them, and alert them as new when the page came back.
         _collect_cards(soup, today, out, seen_ids)
     return out
 

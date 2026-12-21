@@ -21,6 +21,7 @@ log = logging.getLogger("ucb.storage")
 
 LOCAL_DIR = os.environ.get("LOCAL_STORE_DIR", "")
 SHOWS_BLOB = "shows.json"
+SHOWS_V2_BLOB = "shows-v2.json"
 CLASSES_BLOB = "classes.json"
 TALENT_BLOB = "talent.json"
 
@@ -41,15 +42,16 @@ def load(name: str) -> dict | None:
         return None
 
 
-def save(name: str, payload: dict) -> bool:
+def save(name: str, payload: dict, **dump_options) -> bool:
     if not LOCAL_DIR:
         return False
     path = os.path.join(LOCAL_DIR, name)
     tmp = f"{path}.tmp"
     try:
         os.makedirs(LOCAL_DIR, exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
+        # errors="replace": one lone surrogate in a listing must not block the feed.
+        with open(tmp, "w", encoding="utf-8", errors="replace") as f:
+            json.dump(payload, f, ensure_ascii=False, **dump_options)
         os.replace(tmp, path)
         log.info("saved %s (count=%s)", path, payload.get("count"))
         return True
@@ -68,6 +70,10 @@ def load_payload() -> dict | None:
 
 def save_payload(payload: dict) -> bool:
     return save(SHOWS_BLOB, payload)
+
+
+def save_shows_v2(payload: dict) -> bool:
+    return save(SHOWS_V2_BLOB, payload, separators=(",", ":"))
 
 
 def load_classes() -> dict | None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -48,6 +49,22 @@ def check_feed(path: Path, now: datetime) -> list[str]:
     return errors
 
 
+def detail_warnings(path: Path) -> list[str]:
+    """UCB calendars where most shows lack their page's description and cast.
+    Some pages legitimately fail, so this is a warning and never a failure."""
+    try:
+        shows = json.loads(path.read_text(encoding="utf-8")).get("shows") or []
+    except (OSError, ValueError, AttributeError):
+        return []    # check_feed has already reported it
+    warnings = []
+    for school in EXPECTED_SOURCES["shows.json"]:
+        rows = [row for row in shows if isinstance(row, dict) and row.get("source") == school]
+        done = sum(1 for row in rows if row.get("detail_done"))
+        if done * 2 < len(rows):
+            warnings.append(f"{path.name}/{school}: only {done} of {len(rows)} shows have their page's details")
+    return warnings
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="directory containing the published JSON feeds")
@@ -56,6 +73,10 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     feeds = ["classes.json"] if args.classes_only else EXPECTED_SOURCES
     errors = [error for name in feeds for error in check_feed(args.directory / name, now)]
+    if not args.classes_only:
+        prefix = "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else ""
+        for warning in detail_warnings(args.directory / "shows.json"):
+            print(prefix + warning)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

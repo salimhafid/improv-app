@@ -5,7 +5,7 @@ permalink: /privacy/
 
 # Privacy Policy — Improv
 
-*Last updated: October 11, 2026*
+*Last updated: December 21, 2026*
 
 Improv is an app for browsing upcoming improv and comedy shows and classes.
 It is designed to collect no personal data. We run no servers and receive
@@ -22,27 +22,29 @@ passes on your device; it makes no network requests.)
 ## How the app works
 
 The app downloads publicly available show, class, and performer listings from
-static files hosted on GitHub. Like any web request, the hosting provider
-briefly processes your device's IP address to deliver that content; we never
-see it, and it is not linked to you. Show posters and performer headshots are
-loaded directly from each theater's own website, so those hosts see the same
-kind of request.
+static files served by GitHub Pages at salimhafid.com. Like any web request,
+the hosting provider briefly processes your device's IP address to deliver
+that content; we never see it, and it is not linked to you. Show and class
+images and performer headshots are loaded directly from each theater's website
+or its ticketing provider (such as ThunderTix or FourthWall Tickets), so those
+hosts see the same kind of request.
 
 ## On-device data
 
 Your selected theaters, filters, class-alert preferences, calendar choice,
-saved ("I'm Going") shows, and any UCB tickets you hold in the app (see below)
-are stored on your device. So that they follow you between your own devices,
-they are also mirrored through your personal iCloud account — that goes to
-Apple under Apple's privacy policy, never to any server we run. Turning on
-class alerts additionally registers a notification subscription in the app's
-iCloud container, recording which schools and categories you picked, so Apple
-can deliver the alert as a push notification. If you use "Add to Calendar"
-with Apple Calendar, the app writes the event using write-only access — it
-can never read your calendar; if you choose Google Calendar, the show's title,
-time, venue, and description are handed to Google in the link that opens
-Google Calendar. Reminder notifications for saved shows and tickets are
-scheduled locally on your device.
+saved ("I'm Going") shows, and any UCB tickets you hold in the app (see
+below) are stored on your device. So that they follow you between your own
+devices, they are also mirrored through your personal iCloud account — that
+goes to Apple under Apple's privacy policy, never to any server we run.
+Turning on class alerts additionally registers a notification subscription in
+the app's iCloud container, recording which schools, categories and
+instructor names you picked, so Apple can deliver the alert as a push
+notification. If you use "Add to Calendar" with Apple Calendar, the app
+writes the event using write-only access — it can never read your calendar;
+if you choose Google Calendar, the show's title, time, venue, and description
+are handed to Google in the link that opens Google Calendar. Reminder
+notifications for saved shows and tickets are scheduled locally on your
+device.
 
 ## Optional UCB account
 
@@ -55,10 +57,14 @@ synced to iCloud Keychain. While signed in, the app reads your UCB account
 page to show your name, student eligibility, free-ticket allowance, your
 Student ID QR code, and your reserved tickets, and it sends reservation and
 release requests to ucbcomedy.com on your behalf when you tap Reserve or
-Release. All of this happens between your device and UCB under UCB's privacy
-policy. Your Student ID and ticket QR codes are cached on the device so they
-work offline at the door, and — like your saved shows — are mirrored to your
-own iCloud account. Signing out clears the session and the cached tickets.
+Release. When you open a UCB show while signed in, the app also loads that
+show's page on ucbcomedy.com in your session to check whether a student
+ticket is available. All of this happens between your device and UCB under
+UCB's privacy policy. Your Student ID and ticket QR codes are cached on the
+device so they work offline at the door, and — like your saved shows — are
+mirrored to your own iCloud account. Signing out clears the session and the
+tickets cached on that device. Your other devices that are still signed in
+keep theirs, and keep the copy in your iCloud account.
 
 If you add a ticket to Apple Wallet, the pass is created and signed on your
 device and handed to Wallet; nothing is uploaded. The pass carries the

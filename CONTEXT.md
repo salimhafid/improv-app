@@ -7,6 +7,47 @@ future apps), [ios/README.md](ios/README.md) (app architecture),
 [ios/AppStore/metadata.md](ios/AppStore/metadata.md) (listing copy),
 [PRIVACY.md](PRIVACY.md) (the App Store privacy policy).
 
+## 2026-12-21: audit of the app and feeds (app 1.9.3, build 37)
+
+A review of security, speed and function. Current behaviour, where it differs
+from older sections below:
+
+- **Run order** (`update.yml`): `watcher.py --send-pending` settles the last
+  run's alerts → `--ucb --all --park` finds new classes and parks their
+  alerts in the state → `publish_static.py` → ONE commit → wait for Pages
+  (`tools/wait_for_feed.py`, 5 min cap) → `--send-pending`. An alert goes out
+  after its class is in the live feed, and only if the state was committed.
+  Record names are a hash of the school and its classes, so sending one again
+  gets CloudKit's per-record `CONFLICT` ("record to insert already exists",
+  checked in development) and no second push. Only the two send steps see the
+  CloudKit key. Ids that leave a listing stay known for 60 days (`gone`).
+- **Cadence**: shows 24 h, classes 12 h, both with 6 h of grace (capped at
+  half the interval), so GitHub's variable delay can't skip a day.
+- **`docs/shows-v2.json`** (`shows_v2.py`): each production's text once, its
+  performances pointing at it; about 111 KB gzipped against 449 KB. The app
+  reads it from 1.9.3 and falls back to `shows.json`, which older versions
+  and the pipeline's own carry-over still need.
+- **Source registry options** (`sources/__init__.py`): `detail_version`
+  (raise it to reread every cached detail page once), `detail_overrides`,
+  `detail_workers`, `may_be_empty`.
+- **Sites that had moved**: UCB's show pages use `<main id="content">` (the
+  scraper looked for `#main`, so 93 of 127 shows had no description); Magnet
+  artwork is the page header's image, not `og:image`; BCC shows are on
+  Crowdwork; WGIS pages are reread when a class's start changes.
+- **Dependencies**: CI installs `requirements.lock` (exact versions with
+  hashes; the refresh command is at its top), and actions are pinned to
+  commits. `requirements.txt` keeps ranges for the local Python 3.9.
+- **App**: an unchanged feed is neither decoded nor applied again; talent is
+  fetched at most daily; the UCB web view is created on first use; hearted
+  shows follow a changed showtime; signing out of UCB keeps iCloud from
+  restoring the wallet on that device; the "Just posted" card and its polling
+  are gone; listing links from alerts open only on the schools' own hosts.
+- **Open, owner's decision**: CloudKit's production role `_icloud`
+  has Create on `ClassAlert`, so any signed-in iCloud user running code with
+  this app's entitlement could post an alert. Don't just remove it: the
+  server key may write through that role. Give the key's user a custom role
+  first, in development.
+
 ## 2026-12-21: the GitHub repository was disabled; this is the redeployment
 
 **Read this before anything below: much of the rest of this file describes
@@ -1157,8 +1198,8 @@ xcodebuild -exportArchive -archivePath <path>/Improv.xcarchive \
   the certificate (Pass Type ID cert `W9X9BAT6PU` for
   `pass.com.salimhafid.UCBShows.studentid`, expires **2027-10-07**) was issued
   through the App Store Connect API with an Admin API key
-  (`~/.appstoreconnect/private_keys/AuthKey_Z2D635L4F3.p8`, issuer
-  `69a6de7b-5ff3-47e3-e053-5b8c7c11a4d1`) using `tools/asc_pass_cert.py`.
+  (`~/.appstoreconnect/private_keys/AuthKey_<key id>.p8`, issuer
+  `<issuer id>`) using `tools/asc_pass_cert.py`.
   Build 1.5 (25) is the first build that carries the PEMs. To renew: run the
   same script with a fresh CSR before the expiry; a certificate created from
   someone else's CSR is useless here (its key is not on this Mac — the

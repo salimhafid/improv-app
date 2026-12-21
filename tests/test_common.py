@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import types
 import unittest
+import warnings
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -36,6 +37,20 @@ class CleanTests(unittest.TestCase):
         self.assertEqual(clean(["a", "b"]), "['a', 'b']")
         self.assertEqual(clean(None), "")
         self.assertEqual(clean(""), "")
+
+
+class LoneSurrogateTests(unittest.TestCase):
+    """An emoji cut in half ("\\ud83d") cannot be encoded: lxml and file
+    writes raise on it."""
+
+    def test_replaced_in_text_and_html(self):
+        self.assertEqual(clean("cut \ud83d"), "cut ?")
+        self.assertEqual(clean(["\ud83d"]).encode("utf-8"), clean(["\ud83d"]).encode("utf-8"))
+        self.assertEqual(strip_html("<p>cut \ud83d</p>"), "cut ?")
+
+    def test_whole_emoji_survive(self):
+        self.assertEqual(clean("boo \U0001f383"), "boo \U0001f383")
+        self.assertEqual(strip_html("<p>boo \U0001f383</p>"), "boo \U0001f383")
 
 
 class SafeUrlTests(unittest.TestCase):
@@ -116,6 +131,14 @@ class ParseDatetimeTests(unittest.TestCase):
                     "Friday, June 19, 2026 @ 7:00 PM-9:00 PM",
                     "Friday, June 19, 2026 @ 7:00-9:00 PM"):
             self.assertEqual(parse_datetime(raw), ("2026-06-19T19:00:00", None, True), raw)
+
+    def test_us_zone_suffix_is_dropped_without_a_dateutil_warning(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for zone in ("EST", "EDT", "PST", "PDT", "CT", ""):
+                for time in ("7:00 PM", "7:00 PM - 9:00 PM"):
+                    raw = f"Friday, June 19, 2026 @ {time} {zone}"
+                    self.assertEqual(parse_datetime(raw), ("2026-06-19T19:00:00", None, True), raw)
 
     def test_range_across_new_year_carries_the_year(self):
         # The single trailing year belongs to the end date.
@@ -208,14 +231,30 @@ class FetchRetryTests(unittest.TestCase):
         self.assertEqual(len(bodies), 1)   # once per (host, status)
 
     def test_a_challenge_page_served_with_200_stops_too(self):
-        for body in ("<html>Just a moment...</html>", "<meta http-equiv='refresh' content='0;/.well-known/sgcaptcha/?r=x'>"):
+        page = "<html><head><title>Just a moment...</title></head><body></body></html>"
+        for body in (page, "<meta http-equiv='refresh' content='0;/.well-known/sgcaptcha/?r=x'>"):
             self.setUp()
             with self.assertRaises(common.Challenged):
                 self._run([_Resp(200, body), _Resp(200, "<html>real</html>")], fetch_html, self.URL)
             self.assertEqual(len(self.calls), 1)
         self.setUp()
         with self.assertRaises(common.Challenged):
-            self._run([_Resp(200, "<html>Just a moment...</html>")], fetch_json, self.URL)
+            self._run([_Resp(200, page), _Resp(200, "{}", payload={"ok": 1})], fetch_json, self.URL)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_listing_copy_that_says_just_a_moment_is_not_a_challenge(self):
+        copy = "Our host will be back in just a moment."
+        got = self._run([_Resp(200, copy, payload={"data": [copy]})], fetch_json, self.URL)
+        self.assertEqual(got, {"data": [copy]})
+        page = f"<html><head><title>Shows</title></head><body><p>{copy}</p></body></html>"
+        self.assertEqual(self._run([_Resp(200, page)], fetch_html, self.URL), page)
+
+    def test_a_missing_page_is_told_apart_from_other_failures(self):
+        for status, missing in ((404, True), (410, True), (500, False), (429, False)):
+            self.setUp()
+            with self.assertRaises(RuntimeError) as cm:
+                self._run([_Resp(status, "x")] * 3, fetch_html, self.URL)
+            self.assertEqual(isinstance(cm.exception, common.NotFound), missing, status)
 
     def test_a_challenge_is_still_a_runtime_error_for_callers(self):
         self.assertTrue(issubclass(common.Challenged, RuntimeError))

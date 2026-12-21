@@ -1,18 +1,17 @@
 """Scrape shows, classes and talent and publish them as static JSON in docs/,
-which the app reads from GitHub's raw CDN (raw.githubusercontent.com).
+which GitHub Pages serves to the app. The shows go out twice: shows.json, and
+the same rows in the compact shape of shows_v2.py.
 
 Run with LOCAL_STORE_DIR=docs so the checked-out docs/ folder is both the
 previous-payload cache (per-source scrape cadences carry across runs — sources
-not yet due keep their last-good data) and the content the raw CDN serves.
+not yet due keep their last-good data) and the content Pages serves.
 
-Usage (as in .github/workflows/scrape.yml):
+Usage (as in .github/workflows/update.yml):
     LOCAL_STORE_DIR=docs python publish_static.py
     LOCAL_STORE_DIR=docs python publish_static.py --classes-only
 
 --classes-only aggregates and saves only the classes feed (shows.json and
-talent.json are left untouched). The class-alert watcher dispatches such a run
-right after it detects new classes, so the Classes tab catches up with a push
-within minutes instead of on the daily class cadence.
+talent.json are left untouched).
 
 WATCH_STATE_FILE (optional, either mode) is a path to the watcher's
 class-watch.json. Class sources at which the watcher has detected new classes
@@ -35,9 +34,11 @@ import logging
 import os
 import sys
 
+import shows_v2
 import storage
 from classes import aggregate_classes
 from scraper import scrape
+from sources import CLASS_SOURCES, SOURCES
 from talent import aggregate_talent
 
 
@@ -50,8 +51,15 @@ def _healthy(source: dict) -> bool:
     return bool(source.get("ok")) and (source.get("count") or 0) > 0
 
 
+# Sources for which "0 listings" is an ordinary answer.
+_MAY_BE_EMPTY = {(name, src["id"]) for name, sources in (("shows", SOURCES), ("classes", CLASS_SOURCES))
+                 for src in sources if src.get("may_be_empty")}
+
+
 def _report_source_failures(name: str, payload: dict) -> None:
-    """Surface partial refresh failures even when publishing saved data succeeds."""
+    """Surface partial refresh failures even when publishing saved data
+    succeeds, and a source that "succeeded" with nothing: a listing that
+    moved looks the same as a theater with no shows."""
     prefix = "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else ""
     for source in payload.get("sources", []):
         if source.get("stale") or not source.get("ok") or source.get("error"):
@@ -59,6 +67,9 @@ def _report_source_failures(name: str, payload: dict) -> None:
             print(f"{prefix}{name}/{source['id']} could not refresh. "
                   f"Last successful scrape: {last_good}. "
                   f"Retained {source.get('count', 0)} listings.", file=sys.stderr)
+        elif not source.get("count") and (name, source["id"]) not in _MAY_BE_EMPTY:
+            print(f"{prefix}{name}/{source['id']} published 0 listings; "
+                  "check whether its listing moved.", file=sys.stderr)
 
 
 def _save_guarded(name: str, payload: dict, save_fn) -> bool:
@@ -144,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     saved = {"shows": storage.save_payload(payload),
              "classes": _save_guarded("classes", classes_payload, storage.save_classes),
              "talent": _save_guarded("talent", talent_payload, storage.save_talent)}
+    if saved["shows"]:
+        saved["shows-v2"] = storage.save_shows_v2(shows_v2.build(payload))
     failed = [name for name, ok in saved.items() if not ok]
     if failed:
         print(f"could not write {', '.join(failed)} to the store (is LOCAL_STORE_DIR set?)",

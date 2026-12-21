@@ -10,9 +10,10 @@ import base64
 import json
 import unittest
 from datetime import date, datetime
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
+from common import Challenged, NotFound, make_show
 from sources import annoyance, brooklyn_cc, magnet, playground, second_city
 
 
@@ -118,6 +119,39 @@ class SecondCityShowPageTests(unittest.TestCase):
             shows = second_city.fetch(self.TODAY)
         self.assertEqual(len(shows), 1, "the same page crawled twice would emit duplicate slugs")
         self.assertEqual(len([u for u in calls if "420-frankenstein" in u]), 1)
+
+
+class SecondCityPageFailureTests(unittest.TestCase):
+    """One page that cannot be read must not publish the others as complete."""
+
+    def _fetch(self, bad):
+        index = "".join(f'<a href="/shows/chicago/{s}">x</a>' for s in ("bad", "good"))
+        good = _sc_show_html([_sc_instance("a1", "2026-09-10T01:00:00Z")])
+
+        def fake(url):
+            if url == second_city.INDEX:
+                return index
+            if url.endswith("/good"):
+                return good
+            if isinstance(bad, Exception):
+                raise bad
+            return bad
+        with patch.object(second_city, "fetch_html", side_effect=fake):
+            return [s["slug"] for s in second_city.fetch(date(2026, 9, 7))]
+
+    def test_a_refused_or_broken_page_fails_the_source(self):
+        for error in (Challenged("429"), RuntimeError("status=503")):
+            with self.assertRaises(RuntimeError):
+                self._fetch(error)
+
+    def test_a_missing_page_is_skipped(self):
+        self.assertEqual(self._fetch(NotFound("404")), ["good/a1"])
+
+    def test_a_malformed_page_is_skipped_with_a_warning(self):
+        for page in ('<script id="__NEXT_DATA__" type="application/json">{oops</script>', "<html></html>"):
+            with self.assertLogs("ucb.second_city", level="WARNING") as logs:
+                self.assertEqual(self._fetch(page), ["good/a1"])
+            self.assertIn("/shows/chicago/bad", logs.output[0])
 
 
 # ---- Second City (classes) ------------------------------------------------
@@ -299,7 +333,61 @@ class MagnetDetailTests(unittest.TestCase):
         self.assertEqual(desc, "Tickets are cheap at the door. Fun.")
 
 
+class MagnetArtworkTests(unittest.TestCase):
+    """Trimmed from a real show page of December 2026, which has no og:image."""
+    URL = "https://magnettheater.com/show/61352/"
+    _HEADER = """<div itemscope itemtype="https://schema.org/Event"><div class="show-header">
+      <h1 itemprop="name"></h1><div class="show-page-desc">
+      <img alt="Magnet Community Mixer" itemprop="image" src="{src}"/></div></div>
+      <div class="show-info"><h2>About the Show</h2><p itemprop="description">This Mixer is open to everyone.</p>
+      </div></div>"""
+    _LOGO = '<header><img src="https://magnettheater.com/wp-content/themes/magnet/images/logo.png"/></header>'
+    _ART = "https://magnettheater.com/wp-content/uploads/2018/10/Magnet-Mixer-2018.jpg"
+
+    def _image(self, src=_ART, og=None):
+        meta = "" if og is None else f'<meta property="og:image" content="{og}">'
+        page = f"<html><head>{meta}</head><body>{self._LOGO}{self._HEADER.format(src=src)}</body></html>"
+        with patch.object(magnet, "fetch_html", return_value=page):
+            description, _, image, _ = magnet.detail(self.URL)
+        self.assertEqual(description, "This Mixer is open to everyone.")
+        return image
+
+    def test_header_image_is_used_without_an_og_image(self):
+        self.assertEqual(self._image(), self._ART)
+        self.assertEqual(self._image(src="/wp-content/uploads/a.jpg"),
+                         "https://magnettheater.com/wp-content/uploads/a.jpg")
+
+    def test_og_image_wins_and_is_resolved(self):
+        self.assertEqual(self._image(og="/x.jpg"), "https://magnettheater.com/x.jpg")
+
+    def test_logos_and_blanks_are_not_artwork(self):
+        for og in ("https://magnettheater.com/logo.png", "", " "):
+            self.assertEqual(self._image(og=og), self._ART)
+        for src in ("", "/wp-content/themes/magnet/blank.png", "data:image/png;base64,xx"):
+            self.assertIsNone(self._image(src=src))
+
+    def test_a_failed_fetch_raises_so_it_is_not_cached(self):
+        with patch.object(magnet, "fetch_html", side_effect=RuntimeError("503")), self.assertRaises(RuntimeError):
+            magnet.detail(self.URL)
+
+
 class MagnetClassTests(unittest.TestCase):
+    def test_only_a_missing_discipline_page_may_be_skipped(self):
+        nav = '<a href="https://magnettheater.com/class/storytelling/">S</a>'
+        index = f"<html>{nav}{_magnet_card('9', 'Improv Level Two', 'October 5th', 'December 1st')}</html>"
+
+        def fetch(error):
+            def fake(url):
+                if url == magnet.CLASS_INDEX:
+                    return index
+                raise error
+            with patch.object(magnet, "fetch_html", side_effect=fake):
+                return [c["id"] for c in magnet.fetch_classes(date(2026, 9, 7))]
+        self.assertEqual(fetch(NotFound("404")), ["magnet/9"])
+        for error in (Challenged("429"), RuntimeError("timeout")):
+            with self.assertRaises(RuntimeError):
+                fetch(error)
+
     def test_class_discipline_only_strips_a_numbered_level(self):
         self.assertEqual(magnet._class_discipline("Improv Level Two Intensive"), "Improv")
         self.assertEqual(magnet._class_discipline("Musical Improv L1"), "Musical Improv")
@@ -334,37 +422,35 @@ class AnnoyanceTests(unittest.TestCase):
         self.assertIsNotNone(annoyance._event_ld(_ld({"@type": ["Thing", "ComedyEvent"]})))
         self.assertIsNone(annoyance._event_ld(_ld({"@type": "Organization"})))
 
-    def test_excerpt_cuts_at_a_word(self):
-        text = "abcdefghij " * 30
-        ex = annoyance._excerpt(text)
-        self.assertEqual(ex, ("abcdefghij " * 21).strip())
-        self.assertEqual(annoyance._excerpt("short"), "short")
-
-    def test_fetch_defaults_and_odd_ids(self):
-        # ids mix int/str, a picture may be a non-string, and a production whose
-        # meta fetch failed publishes under the same venue label as the rest.
+    def test_calendar_alone_makes_the_rows(self):
+        # ids mix int/str and a picture may be a non-string. The event pages
+        # belong to the detail cache: fetch() asks for none of them.
         perfs = [
-            {"event_id": 7, "start": "2026-09-10 20:00", "title": "Meta OK", "picture": {"oops": 1}},
-            {"event_id": "8", "start": "2026-09-11 20:00", "title": "No Meta", "picture": None},
+            {"event_id": 7, "start": "2026-09-10 20:00", "title": "Odd Picture", "picture": {"oops": 1}},
+            {"event_id": "8", "start": "2026-09-11 20:00", "title": "Poster", "picture": "https://a.test/8.jpg"},
         ]
-        meta7 = _ld({"@type": "TheaterEvent", "location": {"name": "Annoyance Theatre"},
-                     "description": "<p>" + "word " * 80 + "</p>", "image": "https://a.test/7.jpg"})
-
-        def fake(url):
-            if "/reports/calendar" in url:
-                return json.dumps(perfs)
-            if url.endswith("/events/7"):
-                return meta7
-            raise RuntimeError("429")
-        with patch.object(annoyance, "fetch_html", side_effect=fake):
+        with patch.object(annoyance, "fetch_html", return_value=json.dumps(perfs)) as get:
             shows = annoyance.fetch(date(2026, 9, 7))
-        by_title = {s["title"]: s for s in shows}
-        self.assertEqual(by_title["Meta OK"]["venue"], "Annoyance Theatre")
-        self.assertEqual(by_title["No Meta"]["venue"], "Annoyance Theatre")
-        self.assertIsNone(by_title["No Meta"]["image"])
-        self.assertEqual(by_title["Meta OK"]["image"], "https://a.test/7.jpg")
-        self.assertFalse(by_title["Meta OK"]["excerpt"].endswith(" "))
-        self.assertLessEqual(len(by_title["Meta OK"]["excerpt"]), 240)
+        get.assert_called_once()
+        self.assertEqual([(s["title"], s["venue"], s["image"], s["is_free"]) for s in shows],
+                         [("Odd Picture", "Annoyance Theatre", None, False),
+                          ("Poster", "Annoyance Theatre", "https://a.test/8.jpg", False)])
+
+    def test_detail_reads_the_event_block(self):
+        page = _ld({"@type": "TheaterEvent", "description": "<p>Copy</p>", "image": ["https://a.test/7.jpg"],
+                    "offers": [{"lowPrice": "0.00"}]})
+        with patch.object(annoyance, "fetch_html", return_value=page):
+            self.assertEqual(annoyance.detail("u"), ("Copy", "", "https://a.test/7.jpg", [], True))
+        for odd in ({"@type": "Event", "offers": ["x"], "image": {"a": 1}}, {"@type": "Event", "offers": []}):
+            with patch.object(annoyance, "fetch_html", return_value=_ld(odd)):
+                self.assertEqual(annoyance.detail("u"), ("", "", None, [], False))
+
+    def test_detail_failures_are_never_cached_as_blanks(self):
+        with patch.object(annoyance, "fetch_html", return_value="<html>no event</html>"):
+            self.assertIsNone(annoyance.detail("u"))
+        with patch.object(annoyance, "fetch_html", side_effect=Challenged("429")), \
+             self.assertRaises(Challenged):
+            annoyance.detail("u")
 
 
 # ---- Brooklyn Comedy Collective -------------------------------------------
@@ -373,7 +459,34 @@ def _ny_ms(y, m, d, h) -> int:
     return int(datetime(y, m, d, h, tzinfo=ZoneInfo("America/New_York")).timestamp() * 1000)
 
 
+def _cw_row(title):
+    return make_show(title=title, start="2026-09-12T20:00:00", source="brooklyn_cc")
+
+
 class BrooklynCCShowTests(unittest.TestCase):
+    def _fetch(self, squarespace, crowdwork_rows=None):
+        """crowdwork_rows None = the box office must not be asked."""
+        box_office = Mock(side_effect=AssertionError("Crowdwork was asked") if crowdwork_rows is None else None,
+                          return_value=crowdwork_rows)
+        with patch.object(brooklyn_cc, "fetch_json", return_value=squarespace), \
+             patch.object(brooklyn_cc.crowdwork, "fetch_shows", box_office):
+            return brooklyn_cc.fetch(date(2026, 9, 7))
+
+    def test_crowdwork_fills_in_when_squarespace_has_nothing_upcoming(self):
+        past = [{"title": "Old Show", "startDate": _ny_ms(2026, 6, 1, 20), "fullUrl": "/show-schedule/old"}]
+        rows = [_cw_row(t) for t in ("Doomscroll", "Holiday Break", "No Shows Tonight", "Closed for Thanksgiving",
+                                     "Spring Break: The Musical", "The Breakup Show")]
+        for response in ({"upcoming": []}, {"upcoming": [], "items": past}):
+            self.assertEqual([s["title"] for s in self._fetch(response, rows)],
+                             ["Doomscroll", "Spring Break: The Musical", "The Breakup Show"])
+
+    def test_a_response_without_an_event_list_is_never_a_healthy_zero(self):
+        for response in ({"collection": {}}, [], None):
+            with self.assertRaises(RuntimeError):
+                self._fetch(response, [])
+            self.assertEqual(len(self._fetch(response, [_cw_row("Doomscroll")])), 1)
+        self.assertEqual(self._fetch({"upcoming": []}, []), [], "an empty list is an answer")
+
     def test_closure_notices_skipped_and_rooms_are_venues(self):
         items = [
             {"title": "No Shows - Labor Day Weekend", "startDate": _ny_ms(2026, 9, 4, 19),
@@ -382,8 +495,7 @@ class BrooklynCCShowTests(unittest.TestCase):
              "assetUrl": "https://img.test/x.jpg", "fullUrl": "/show-schedule/big-show"},
             {"title": "Plain Show", "startDate": _ny_ms(2026, 9, 11, 20), "fullUrl": "/show-schedule/plain"},
         ]
-        with patch.object(brooklyn_cc, "fetch_json", return_value={"upcoming": items}):
-            shows = brooklyn_cc.fetch()
+        shows = self._fetch({"upcoming": items})
         self.assertEqual([s["title"] for s in shows], ["Big Show", "Plain Show"])
         self.assertEqual(shows[0]["venue"], "Eris Deep Space")
         self.assertEqual(shows[0]["venues"], ["Eris Deep Space"])

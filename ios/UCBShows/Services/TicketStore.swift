@@ -41,7 +41,7 @@ final class TicketStore {
             forName: CloudSync.fileDidChange, object: nil, queue: .main
         ) { [weak self] note in
             guard note.object as? String == "tickets.json" else { return }
-            MainActor.assumeIsolated { self?.reloadFromCloud() }
+            MainActor.assumeIsolated { self?.load() }
         }
         // Whichever feature obtained the grant, ours has to re-arm: anything
         // we tried to schedule while unauthorized was rejected, not queued.
@@ -112,6 +112,7 @@ final class TicketStore {
     }
 
     private func apply(_ snap: UCBSession.AccountSnapshot) {
+        UserDefaults.standard.removeObject(forKey: UCBAccountStore.walletSignedOut)
         // The account page carries the showtime but never the show's identity
         // or poster art — and its meta line occasionally fails to parse, which
         // would drop the `start` that drives reminders, expiry, and the release
@@ -402,31 +403,35 @@ final class TicketStore {
         return saved
     }
 
-    private func load() {
-        guard let saved = decodeSaved() else { return }
-        adoptSaved(saved)
-    }
-
-    /// Reload after ANOTHER device rewrote tickets.json. Deliberately more
-    /// conservative than `load()`: a device that legitimately hit a definitive
-    /// signed-out publishes an empty wallet, and adopting that here would empty
-    /// a wallet this device is still holding — cancelling the very reminders
-    /// the user needs tonight. An empty remote payload is therefore ignored
-    /// while we hold anything; the local session's own `clearLocal()` is what
-    /// clears this device. Payloads that add or update tickets are adopted
-    /// normally.
+    /// Read tickets.json at launch, and again after ANOTHER device rewrote it.
+    /// A device that legitimately hit a definitive signed-out publishes an
+    /// empty wallet, and adopting that here would empty a wallet this device is
+    /// still holding — cancelling the very reminders the user needs tonight.
+    /// An empty remote payload is therefore ignored while we hold anything; the
+    /// local session's own `clearLocal()` is what clears this device. Payloads
+    /// that add or update tickets are adopted normally.
     ///
     /// Ignoring it has to be more than a no-op: `CloudSync` had already written
-    /// the empty payload over tickets.json before telling us, and `load()` on
-    /// the next cold launch adopts disk unconditionally — an offline launch at
-    /// the theater would then come up with no Student ID and no reminders. So
-    /// re-save what's in memory, which puts disk (and the cloud copy) back to
-    /// what this device still holds.
-    private func reloadFromCloud() {
+    /// the empty payload over tickets.json before telling us, and the next cold
+    /// launch would adopt it from disk — an offline launch at the theater would
+    /// then come up with no Student ID and no reminders. So re-save what's in
+    /// memory, which puts disk (and the cloud copy) back to what this device
+    /// still holds.
+    ///
+    /// After an explicit sign-out the file is another device's wallet. It is
+    /// removed on every launch, because `CloudSync.bootstrap` restores a
+    /// missing file, and nothing is pushed: the other device would only answer
+    /// with its own again.
+    private func load() {
         guard let saved = decodeSaved() else { return }
-        let remoteIsEmpty = saved.studentID == nil && !saved.reserved.contains { !$0.isPast() }
-        guard !(remoteIsEmpty && hasAnything) else { save(); return }
-        adoptSaved(saved)
+        switch SavedWallet.decide(
+            signedOut: UserDefaults.standard.bool(forKey: UCBAccountStore.walletSignedOut),
+            savedIsEmpty: saved.studentID == nil && !saved.reserved.contains { !$0.isPast() },
+            holdsTickets: hasAnything) {
+        case .adopt: adoptSaved(saved)
+        case .keepOurs: save()
+        case .discard: try? FileManager.default.removeItem(at: fileURL)
+        }
     }
 
     private func adoptSaved(_ saved: Saved) {

@@ -1,7 +1,8 @@
 """Brooklyn Comedy Collective adapter. Shows: the Squarespace Events
-collection, exposed cleanly as JSON via the `?format=json` view. Classes:
-BCC's Crowdwork (Fourth Wall) box office, which the school's class pages embed
-since the Squarespace class-registration store was emptied (Nov 2026)."""
+collection, exposed cleanly as JSON via the `?format=json` view, or BCC's
+Crowdwork (Fourth Wall) box office when that collection has nothing upcoming.
+Classes: the same box office, which the school's class pages embed since the
+Squarespace class-registration store was emptied (Nov 2026)."""
 from __future__ import annotations
 
 import re
@@ -11,13 +12,14 @@ from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
-from common import block_text, clean, fetch_json, local_today, make_class, make_show, safe_url, strip_html
+from common import (block_text, clean, fetch_json, local_today, make_class, make_show, no_surrogates,
+                    safe_url, strip_html)
 
 from . import crowdwork
 
 URL = "https://www.brooklyncc.com/show-schedule?format=json"
 BASE = "https://www.brooklyncc.com"
-# Classes: the theatre slug of the Crowdwork embeds on brooklyncc.com/comedy-classes.
+# The theatre slug of the Crowdwork embeds on brooklyncc.com/comedy-classes.
 CROWDWORK_SLUG = "brooklyncomedycollective"
 NY = ZoneInfo("America/New_York")
 
@@ -28,8 +30,33 @@ def _ms_to_local(ms) -> datetime | None:
     return datetime.fromtimestamp(ms / 1000, tz=NY)
 
 
-def fetch() -> list[dict]:
+# "No Shows - Labor Day Weekend", "Holiday Break": a closure notice, not a show.
+_CLOSURE = re.compile(r"\bno shows\b|^no show|^closed (?:for|until)\b"
+                      r"|^(?:holiday|thanksgiving|winter|spring|summer) break\W*$", re.I)
+
+
+def fetch(today: date | None = None) -> list[dict]:
+    """Squarespace's upcoming shows, else Crowdwork's: one or the other, since
+    both would list the same show twice."""
+    today = today or local_today("New York")
     data = fetch_json(URL)
+    known_shape = isinstance(data, dict) and ("upcoming" in data or "items" in data)
+    shows = [s for s in _squarespace_shows(data) if _is_upcoming(s, today)] if known_shape else []
+    if not shows:
+        shows = [s for s in crowdwork.fetch_shows(CROWDWORK_SLUG, "brooklyn_cc", "Brooklyn Comedy Collective",
+                                                  "New York")
+                 if not _CLOSURE.search(s["title"])]
+    if not shows and not known_shape:
+        raise RuntimeError("brooklyn_cc: no event list in the show schedule, and no shows on Crowdwork")
+    return shows
+
+
+def _is_upcoming(show: dict, today: date) -> bool:
+    ref = show["end"] or show["start"]
+    return not ref or ref[:10] >= today.isoformat()
+
+
+def _squarespace_shows(data: dict) -> list[dict]:
     items = data.get("upcoming") or data.get("items") or []
     shows: list[dict] = []
     for it in items:
@@ -46,8 +73,8 @@ def fetch() -> list[dict]:
         url = safe_url(BASE + full) if full.startswith("/") else safe_url(full)
         slug = full.rstrip("/").split("/")[-1] if full else ""
         title_l = title.lower()
-        if title_l.startswith("no show"):
-            continue    # "No Shows - Labor Day Weekend": a closure notice, not a show
+        if _CLOSURE.search(title):
+            continue
         # Squarespace categories are the rooms (Eris Mainstage / Eris Deep
         # Space / BCC Pig Pen), so they are the venue, not comedy types.
         rooms = [c for c in (clean(c) for c in (it.get("categories") or [])) if c][:3]
@@ -145,7 +172,7 @@ def _class_copy(it: dict) -> str:
     body = desc.get("body") if isinstance(desc, dict) else None
     if not isinstance(body, str) or not body.strip():
         return ""
-    return block_text(BeautifulSoup(body, "lxml"))
+    return block_text(BeautifulSoup(no_surrogates(body), "lxml"))
 
 
 def _copy_teacher(copy: str) -> str:

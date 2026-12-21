@@ -17,8 +17,17 @@ final class UCBSession {
     /// never touched — it only loads pages and runs injected JS. Keeping it out
     /// of the view hierarchy entirely means UIKit's touch machinery can never
     /// interact with it (moving a live web view in/out of windows mid-gesture
-    /// crashes UIKit's delayed-touch bookkeeping).
-    let web: WKWebView
+    /// crashes UIKit's delayed-touch bookkeeping). Created on first use:
+    /// starting WebKit costs the main thread tens of milliseconds, which a
+    /// launch without a UCB account shouldn't pay.
+    var web: WKWebView {
+        if let engine { return engine }
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 480, height: 900),
+                             configuration: Self.configuration(store: dataStore))
+        engine = view
+        return view
+    }
+    private(set) var engine: WKWebView?
 
     convenience init() {
         self.init(dataStore: .init(forIdentifier: Self.storeID))
@@ -28,8 +37,6 @@ final class UCBSession {
          navigate: @escaping @MainActor (WKWebView, URLRequest) -> WKNavigation? = { $0.load($1) }) {
         self.dataStore = dataStore
         self.navigate = navigate
-        web = WKWebView(frame: CGRect(x: 0, y: 0, width: 480, height: 900),
-                        configuration: Self.configuration(store: dataStore))
     }
 
     private static func configuration(store: WKWebsiteDataStore) -> WKWebViewConfiguration {
@@ -223,7 +230,7 @@ final class UCBSession {
     func beginLogin() {
         loginGeneration &+= 1
         loginActive = true
-        web.stopLoading()
+        engine?.stopLoading()
         availabilityCache.removeAll()
     }
     func endLogin() { loginActive = false }
@@ -259,7 +266,7 @@ final class UCBSession {
         (try? await web.evaluateJavaScript(js)) as? [String: Any]
     }
 
-    private var onUCBOrigin: Bool { UCBWebOrigin.isTrusted(web.url) }
+    private var onUCBOrigin: Bool { UCBWebOrigin.isTrusted(engine?.url) }
 
     /// A hint to attempt a fresh account read when a device lost its marker.
     /// Cookie values stay in WebKit. UCB's account page decides whether a
@@ -304,12 +311,15 @@ final class UCBSession {
     }
 
     func claimAvailability(showURL: URL) async -> ClaimAvailability {
+        // The feed names this page, and it loads in the signed-in session.
+        guard UCBWebOrigin.isTrusted(showURL) else { return .none }
         if let hit = availabilityCache[showURL.absoluteString],
            Date().timeIntervalSince(hit.at) < Self.availabilityTTL { return hit.value }
         if loginActive { return .none }
         await lock(); defer { unlock() }
         if loginActive || Task.isCancelled { return .none }
-        guard (try? await load(showURL)) != nil, let d = await evalDict(Self.readClaimJS) else { return .none }
+        guard (try? await load(showURL)) != nil, onUCBOrigin,
+              let d = await evalDict(Self.readClaimJS) else { return .none }
         let a = ClaimAvailability(
             available: (d["available"] as? Bool) ?? false,
             alreadyClaimed: (d["alreadyClaimed"] as? Bool) ?? false,
@@ -326,6 +336,9 @@ final class UCBSession {
     /// Load the show page, read the live claim control, and (if present) claim —
     /// atomically, so nothing navigates away between the read and the POST.
     func reserve(showURL: URL) async -> ActionResult {
+        guard UCBWebOrigin.isTrusted(showURL) else {
+            return ActionResult(success: false, message: "No student tickets available for this show.")
+        }
         if loginActive { return ActionResult(success: false, message: "Try again in a moment.") }
         await lock(); defer { unlock() }
         // Re-checked after the lock: the sheet may have claimed the web view
@@ -335,7 +348,7 @@ final class UCBSession {
             return ActionResult(success: false, message: "Try again in a moment.")
         }
         availabilityCache.removeValue(forKey: showURL.absoluteString)
-        guard (try? await load(showURL)) != nil, let d = await evalDict(Self.readClaimJS) else {
+        guard (try? await load(showURL)) != nil, onUCBOrigin, let d = await evalDict(Self.readClaimJS) else {
             return ActionResult(success: false, message: "Couldn’t reach UCB. Try again.")
         }
         if (d["alreadyClaimed"] as? Bool) == true {
@@ -374,6 +387,10 @@ final class UCBSession {
     // MARK: admin-ajax POST (awaits the fetch Promise via callAsyncJavaScript)
 
     private func post(action: String, params: [String: String]) async -> ActionResult {
+        // Runs in the page's own world, so the page has to be UCB's.
+        guard onUCBOrigin else {
+            return ActionResult(success: false, message: "Couldn’t reach UCB. Try again.")
+        }
         var body = "action=\(action)"
         for (k, v) in params {
             body += "&\(k)=\(v.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? v)"
@@ -381,7 +398,7 @@ final class UCBSession {
         // callAsyncJavaScript runs an async function body and RESOLVES the
         // promise (evaluateJavaScript would hand back the pending promise).
         let fn = """
-        const r = await fetch('https://ucbcomedy.com/wp-admin/admin-ajax.php', {
+        const r = await fetch('/wp-admin/admin-ajax.php', {
           method:'POST', credentials:'same-origin',
           headers:{'Content-Type':'application/x-www-form-urlencoded'}, body
         });

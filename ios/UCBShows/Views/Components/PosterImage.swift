@@ -1,13 +1,17 @@
 import ImageIO
 import SwiftUI
 
-/// Downsampling poster loader. The feed's LazyVStack never recycles rows, so
+/// Downsampling loader for posters and headshots. The feed's LazyVStack never recycles rows, so
 /// decoding every poster at source resolution (what AsyncImage does) let
 /// full-size bitmaps accumulate as the user scrolled. This decodes each poster
 /// at its display scale with ImageIO and caches the decoded thumbnail; bytes
 /// still come through URLSession.shared → the app's generous URLCache.
 enum PosterPipeline {
-    private static let decoded = NSCache<NSString, UIImage>()
+    private static let decoded: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 64 * 1024 * 1024
+        return c
+    }()
     /// Fetch + decode currently running per cache key. Posters repeat heavily
     /// across the feed (one Second City image sits on 170+ rows), so a screen
     /// of identical thumbs would otherwise fetch and decode the same bitmap
@@ -15,9 +19,18 @@ enum PosterPipeline {
     /// row's task instead. Main-actor isolated so the map is never raced.
     @MainActor private static var inFlight: [NSString: Task<UIImage?, Never>] = [:]
 
+    private static func cacheKey(_ url: URL, _ maxPixel: Int) -> NSString {
+        "\(url.absoluteString)#\(maxPixel)" as NSString
+    }
+
+    /// The decoded image if it is already in memory.
+    static func cachedImage(for url: URL, maxPixel: Int) -> UIImage? {
+        decoded.object(forKey: cacheKey(url, maxPixel))
+    }
+
     @MainActor
     static func image(for url: URL, maxPixel: Int) async -> UIImage? {
-        let key = "\(url.absoluteString)#\(maxPixel)" as NSString
+        let key = cacheKey(url, maxPixel)
         if let hit = decoded.object(forKey: key) { return hit }
         if let running = inFlight[key] { return await running.value }
         // Detached so the shared load survives any one row scrolling off and
@@ -49,49 +62,74 @@ enum PosterPipeline {
     }
 }
 
-/// A poster that fills its frame, with a quiet placeholder while loading and a
-/// first-class `GeneratedCover` fallback when the image is missing or fails —
-/// never a broken-image gap. The caller sizes and clips it. `maxPixel` bounds
-/// the decode: the row default comfortably covers 92×58pt thumbs @3x; the
-/// detail hero passes a larger budget.
-struct PosterImage: View {
-    let show: Show
-    var maxPixel: Int = 640
+/// A downsampled remote image that fills its frame. `placeholder` stands in
+/// while it loads (false) and when it is missing or fails (true). The caller
+/// sizes and clips it. `maxPixel` bounds the decode's long side, so allow for a
+/// source of another shape than the frame.
+struct RemoteImage<Placeholder: View>: View {
+    let url: URL?
+    let maxPixel: Int
+    /// Wait before fetching, for long lists: a load outlives the row that
+    /// started it, so a fast scroll would otherwise queue every row it passes.
+    var delay: Duration = .zero
+    @ViewBuilder let placeholder: (_ failed: Bool) -> Placeholder
 
     @State private var image: UIImage?
     @State private var failed = false
-    /// The URL `image`/`failed` describe, so a changed poster URL on a stable
-    /// show reloads instead of tripping the "already loaded" guard below.
+    /// The URL `image`/`failed` describe, so a changed URL on a stable or
+    /// reused row reloads instead of tripping the "already loaded" guard below.
     @State private var loadedURL: URL?
 
     var body: some View {
         ZStack {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
-            } else if failed || show.imageURL == nil {
-                GeneratedCover(show: show)
             } else {
-                // Plain placeholder — a spinner per thumbnail is visual noise
-                // during fast scrolls.
-                Rectangle().fill(.quaternary)
+                placeholder(failed || url == nil)
             }
         }
-        .task(id: show.imageURL) {
-            if loadedURL != show.imageURL {
-                loadedURL = show.imageURL
+        .task(id: url) {
+            if loadedURL != url {
+                loadedURL = url
                 image = nil
                 failed = false
             }
-            guard image == nil, let url = show.imageURL else { return }
+            guard image == nil, let url else { return }
+            if delay > .zero {
+                if let hit = PosterPipeline.cachedImage(for: url, maxPixel: maxPixel) { image = hit; return }
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
             let loaded = await PosterPipeline.image(for: url, maxPixel: maxPixel)
             // A row scrolling off cancels this task; a nil result then means
-            // "cancelled", not "missing" — don't pin the fallback cover on a
-            // row whose re-run will load the poster when it scrolls back.
+            // "cancelled", not "missing" — don't pin the fallback on a row
+            // whose re-run will load the image when it scrolls back.
             guard !Task.isCancelled else { return }
             if let loaded {
                 withAnimation(.easeInOut(duration: 0.25)) { image = loaded }
             } else {
                 failed = true
+            }
+        }
+    }
+}
+
+/// A show's poster, with a quiet placeholder while loading and a first-class
+/// `GeneratedCover` fallback when the image is missing or fails — never a
+/// broken-image gap. The row default for `maxPixel` covers a 92×58pt thumb @3x
+/// for posters from 2:3 portrait to about 2.4:1; the detail hero passes a
+/// larger budget.
+struct PosterImage: View {
+    let show: Show
+    var maxPixel: Int = 420
+
+    var body: some View {
+        RemoteImage(url: show.imageURL, maxPixel: maxPixel) { failed in
+            if failed {
+                GeneratedCover(show: show)
+            } else {
+                // Plain placeholder — a spinner per thumbnail is visual noise
+                // during fast scrolls.
+                Rectangle().fill(.quaternary)
             }
         }
     }

@@ -71,27 +71,19 @@ private struct TalentBioContent: View {
             VenueWebView(url: link.url)
         }
         .task(id: "\(person.slug)|\(person.name)|\(shows.feedVersion)") {
-            matchingShows = computeMatchingShows()
+            let (feed, slug, key) = (shows.allShows, person.slug, TalentPerson.nameKey(person.name))
+            let found = await Task.detached(priority: .userInitiated) {
+                TalentPerson.shows(in: feed, featuring: slug, nameKey: key)
+            }.value
+            // The detached scan doesn't inherit this task's cancellation.
+            if !Task.isCancelled { matchingShows = found }
         }
     }
 
-    /// Feed shows whose cast includes this person — exact slug match when the
-    /// show has structured cast, name match otherwise — soonest first.
-    /// Computed once per (person, feed) into state: scanning every show's cast
-    /// (with its regex-based fallback parsing) on each body evaluation was a
-    /// scroll hitch on bios with long feeds.
+    /// Feed shows whose cast includes this person (`TalentPerson.shows`).
+    /// Computed once per (person, feed) into state, off the main actor; the
+    /// previous list stays up until the new one is ready.
     @State private var matchingShows: [Show] = []
-
-    private func computeMatchingShows() -> [Show] {
-        let key = TalentPerson.nameKey(person.name)
-        return shows.allShows
-            .filter { show in
-                show.castEntries.contains {
-                    $0.slug == person.slug || TalentPerson.nameKey($0.name) == key
-                }
-            }
-            .sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) }
-    }
 
     @ViewBuilder
     private var upcomingShows: some View {
@@ -116,19 +108,9 @@ private struct TalentBioContent: View {
         }
     }
 
-    @ViewBuilder
     private var headshot: some View {
-        if let url = person.imageURL {
-            AsyncImage(url: url,
-                       transaction: Transaction(animation: .easeInOut(duration: 0.25))) { phase in
-                switch phase {
-                case .success(let image): image.resizable().scaledToFill()
-                default: placeholder
-                }
-            }
-        } else {
-            placeholder
-        }
+        // 180×240pt @3x, with room for a landscape photo.
+        RemoteImage(url: person.imageURL, maxPixel: 1200) { _ in placeholder }
     }
 
     private var placeholder: some View {
@@ -288,18 +270,14 @@ private struct TalentRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Group {
-                if let url = person.imageURL {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image): image.resizable().scaledToFill()
-                        default: Rectangle().fill(.quaternary)
+            // 44×58pt @3x, with room for a landscape photo.
+            RemoteImage(url: person.imageURL, maxPixel: 320, delay: .milliseconds(150)) { _ in
+                Rectangle().fill(.quaternary)
+                    .overlay {
+                        if person.imageURL == nil {
+                            Image(systemName: "person.fill").foregroundStyle(.tertiary)
                         }
                     }
-                } else {
-                    Rectangle().fill(.quaternary)
-                        .overlay { Image(systemName: "person.fill").foregroundStyle(.tertiary) }
-                }
             }
             .frame(width: 44, height: 58)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

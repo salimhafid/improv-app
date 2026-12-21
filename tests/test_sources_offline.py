@@ -69,6 +69,14 @@ class UcbPaginationTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 ucb.fetch("ny")
 
+    def test_mostly_unparseable_dates_raise_instead_of_publishing_tba(self):
+        good, bad = _ucb_card("Good", "June 19, 2026", 1), [_ucb_card(f"Bad {i}", "40 40 40", i) for i in (2, 3)]
+        with patch.object(ucb, "fetch_html", return_value=_ucb_page([good, *bad])), \
+             self.assertRaisesRegex(RuntimeError, "2 of 3 show dates"):
+            ucb.fetch("ny")
+        with patch.object(ucb, "fetch_html", return_value=_ucb_page([good, bad[0]])):
+            self.assertEqual(len(ucb.fetch("ny")), 2)
+
     def test_card_fields(self):
         page = _ucb_page([_ucb_card("Harold Night", "June 19, 2026", 7)])
         shows = ucb._parse_cards(page, "ucb_ny", "UCB", "New York")
@@ -155,6 +163,43 @@ class UcbDetailTests(unittest.TestCase):
         self.assertEqual(len(members), 2)
         self.assertLessEqual(len(description), 2000)
         self.assertTrue(description.endswith("blurb\u2026"))
+
+
+# Trimmed from ucbcomedy.com/show/2-square-with-john-lutz-and-peter-grosz-874008/
+# (December 2026): the container is <main id="content">, and each performer
+# has an unnamed image link before the named one.
+_UCB_2026_PAGE = """<html><head><meta property="og:image" content="https://u.test/2-SQUARE_dec.jpg"></head><body>
+<header><nav><a href="https://ucbcomedy.com/people/nav-team/">Nav Team</a></nav></header>
+<main id="content" tabindex="-1"><article class="tc-event-single" id="post-874008">
+<h1 class="tc-event-title">2 Square with John Lutz and Peter Grosz</h1>
+<div class="ucb-event-content"><div class="ucb-event-content__main"><div class="ucb-event-description">
+<div><p><em>John Lutz (30 Rock) and Peter Grosz (Veep) perform a 45 minute longform.</em></p><p>&nbsp;</p></div>
+<div><p>Tickets are $15 plus fees.</p></div></div></div></div>
+<div class="single-talent"><h2>Talent</h2><div class="ucb-talent-grid"><div class="ucb-talent-grid__grid">
+<article class="ucb-talent-grid__item" data-id="43685">
+<div class="ucb-talent-grid__image-wrap"><a aria-hidden="true" class="ucb-talent-grid__image-link"
+ href="https://ucbcomedy.com/people/peter-grosz/" tabindex="-1"><img alt="" src="https://u.test/p.jpg"/></a></div>
+<div class="ucb-talent-grid__content"><h4 class="ucb-talent-grid__name"><a class="ucb-talent-grid__name-link"
+ href="https://ucbcomedy.com/people/peter-grosz/">Peter Grosz</a></h4></div></article>
+<article class="ucb-talent-grid__item" data-id="27577">
+<div class="ucb-talent-grid__content"><h4 class="ucb-talent-grid__name"><a class="ucb-talent-grid__name-link"
+ href="https://ucbcomedy.com/people/john-lutz/">John Lutz</a></h4></div></article>
+</div></div></div></article></main>
+<footer><a href="https://ucbcomedy.com/people/footer-team/">Footer Team</a></footer></body></html>"""
+
+
+class UcbDetail2026Tests(unittest.TestCase):
+    def test_description_and_cast_come_from_the_main_element(self):
+        with patch.object(ucb, "fetch_html", return_value=_UCB_2026_PAGE):
+            description, cast, image, members = ucb.detail("https://ucbcomedy.com/show/x/")
+        self.assertTrue(description.startswith("John Lutz (30 Rock) and Peter Grosz (Veep)"))
+        self.assertEqual(cast, "Peter Grosz, John Lutz")
+        self.assertEqual([m["slug"] for m in members], ["peter-grosz", "john-lutz"])
+        self.assertEqual(image, "https://u.test/2-SQUARE_dec.jpg")
+
+    def test_a_failed_fetch_raises_for_the_enrichment_to_count(self):
+        with patch.object(ucb, "fetch_html", side_effect=RuntimeError("503")), self.assertRaises(RuntimeError):
+            ucb.detail("https://ucbcomedy.com/show/x/")
 
 
 # ---- UCB talent (WordPress REST collection) ---------------------------------
@@ -296,6 +341,15 @@ class CrowdworkShowTests(unittest.TestCase):
         self.assertTrue(odd_show["slug"].startswith("77/"))   # numeric id, not ""
         self.assertIsNone(odd_show["image"])
         self.assertEqual(odd_show["comedy_types"], [])
+
+    def test_half_an_emoji_in_a_listing_does_not_sink_the_source(self):
+        show = _cw_show("Cut \ud83d", [_iso(self.today + timedelta(days=3))])
+        show["description"] = {"body": "<p>Boo \ud83d</p>"}
+        with self._fetch([show]):
+            (s,) = crowdwork.fetch_shows("x", "src", "Org", "Chicago")
+            crowdwork._memo.clear()
+            (c,) = crowdwork.fetch_classes("x", "src", "Org", "Chicago")
+        self.assertEqual((s["title"], s["description"], c["description"]), ("Cut ?", "Boo ?", "Boo ?"))
 
     def test_occurrences_deduped_on_wall_clock(self):
         d = self.today + timedelta(days=3)

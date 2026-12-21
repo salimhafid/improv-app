@@ -1,18 +1,18 @@
 """Classes aggregator.
 
-The hourly publisher checks UCB's shared catalog for seat availability and
-checks other schools daily. It carries the last successful rows when an adapter
-fails and filters out past classes using the school's local date.
-
-The watcher also dispatches a publish after detecting new classes. Its per-school
-new_at stamp forces that school due until a successful fetch catches up.
+Every scheduled run (twice a day) reads every school's listing. It carries the
+last successful rows when an adapter fails and filters out past classes using
+the school's local date. The watcher's per-school new_at stamp forces a school
+due until a successful fetch catches up.
 
 Class detail pages: a source whose listing lacks a class's description,
 location or price can register a `detail(url)` function (see
 sources/__init__.py). It returns a dict of those fields scraped from the
 class's own page, or None when the page could not be fetched. Each class is
 fetched once: its row is flagged `detail_done`, and later runs copy the
-fields from the previous payload by class id instead of refetching. Detail
+fields from the previous payload by class id instead of refetching. It is
+fetched again when the source's `detail_version` goes up, and, where the page
+replaces the listing's schedule, when the listing's start changes. Detail
 values only fill fields the listing left empty, so the listing stays the
 authority for what it does publish (schedule, price, is_full).
 """
@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -34,11 +35,13 @@ from sources import CLASS_SOURCES, ucb_classes
 
 log = logging.getLogger("ucb.classes")
 
-# Hourly: UCB's shared catalog, and WGIS, whose two listing pages are one
-# request each and carry the "sold out" flag the app shows.
+# Due on any run an hour after the last: UCB's shared catalog, and WGIS, whose
+# two listing pages are one request each and carry the "sold out" flag the app
+# shows. The others are due on each scheduled run, which GitHub starts up to
+# hours late; the grace absorbs that.
 _CLASS_INTERVALS = {sid: 3600 for sid in ("ucb_ny", "ucb_la", "ucb_online", "wgis_ny", "wgis_la")}
-_DEFAULT_CLASS_INTERVAL = 24 * 3600
-_GRACE = 30 * 60
+_DEFAULT_CLASS_INTERVAL = 12 * 3600
+_GRACE = 6 * 3600
 
 # Detail pages (see the module docstring). The budget bounds requests per
 # run and the deadline bounds time: a host that hangs costs ~100 s per URL,
@@ -51,21 +54,45 @@ _DETAIL_DEADLINE = 4 * 60
 _PAST_DEADLINE = object()    # safe() result for a fetch skipped by the deadline
 
 
-def _apply_detail(item: dict, values: dict, overrides=()) -> None:
+_MONTH_DAY = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{1,2})\b")
+
+
+def _contradicts_start(schedule: str, start) -> bool:
+    """Whether a page's schedule opens on another day than the listing's
+    start. False when either gives no day to compare."""
+    m = _MONTH_DAY.search(schedule)
+    if not m or not start:
+        return False
+    try:
+        day = dateparser.parse(start)
+    except (ValueError, OverflowError, TypeError):
+        return False
+    return (m.group(1), int(m.group(2))) != (day.strftime("%b"), day.day)
+
+
+def _apply_detail(item: dict, values: dict, overrides=(), version: int = 0) -> None:
     """Fill the fields the listing left empty (and replace those named in
     `overrides`) and flag the row as fetched — even when the page had nothing
-    to add, so it is not refetched forever."""
+    to add, so it is not refetched forever. A page schedule that contradicts
+    the listing's start is out of date: the listing's is kept."""
     for key in _DETAIL_FIELDS:
         value = values.get(key)
+        if (value and key == "schedule" and item.get(key)
+                and _contradicts_start(value, item.get("start"))):
+            continue
         if value and (key in overrides or not item.get(key)):
             item[key] = value
     item["detail_done"] = True
+    if version:
+        item["detail_v"] = version
 
 
 def _enrich_details(items: list[dict], detail_fn, prev_by_id: dict[str, dict],
-                    budget: int, deadline: float | None = None, overrides=(), *, refresh=False) -> int:
+                    budget: int, deadline: float | None = None, overrides=(), *, version: int = 0,
+                    refresh=False) -> int:
     """Give each class its detail-page fields: copied from the previous
-    payload's row when that class was already fetched, otherwise fetched now
+    payload's row when that class was already fetched (at this `version`, and
+    with the same start where the page overrides the listing), otherwise now
     (in parallel, at most `budget` pages, none started after `deadline`, a
     time.monotonic() instant). A failed fetch (None, or an exception) leaves
     the row unflagged so the next run retries it. Returns pages attempted."""
@@ -80,8 +107,10 @@ def _enrich_details(items: list[dict], detail_fn, prev_by_id: dict[str, dict],
     todo: list[dict] = []
     for item in items:
         cached = prev_by_id.get(item.get("id"))
-        if cached and cached.get("detail_done") and not refresh:
-            _apply_detail(item, cached, overrides)
+        if (cached and cached.get("detail_done") and not refresh
+                and (cached.get("detail_v") or 0) >= version
+                and (not overrides or cached.get("start") == item.get("start"))):
+            _apply_detail(item, cached, overrides, version)
         elif item.get("url"):
             todo.append(item)
 
@@ -95,15 +124,16 @@ def _enrich_details(items: list[dict], detail_fn, prev_by_id: dict[str, dict],
         log.warning("class detail deadline reached: %d page(s) left for the next run", skipped)
     for item, result in zip(todo, results):
         if isinstance(result, dict):
-            _apply_detail(item, result, overrides)
+            _apply_detail(item, result, overrides, version)
     # A new adapter can move descriptions from the index onto detail pages.
-    # While a fetch is deferred or fails, keep the last description for that
-    # same class. Leave the row eligible for a retry on the next scrape.
+    # While a fetch is deferred or fails, keep the last description and room
+    # for that same class. Leave the row eligible for a retry on the next scrape.
     for item in items:
-        if not item.get("detail_done") and not item.get("description"):
+        if not item.get("detail_done"):
             prior = prev_by_id.get(item.get("id"), {})
-            if prior.get("description"):
-                item["description"] = prior["description"]
+            for key in ("description", "location"):
+                if prior.get(key) and not item.get(key):
+                    item[key] = prior[key]
     return len(todo) - skipped
 
 
@@ -179,7 +209,8 @@ def aggregate_classes(now: datetime | None = None, *, watch_state: dict | None =
         if src.get("detail"):
             budget[0] -= _enrich_details(items, src["detail"], prev_detail, budget[0],
                                          deadline=deadline,
-                                         overrides=src.get("detail_overrides", ()), refresh=refresh)
+                                         overrides=src.get("detail_overrides", ()),
+                                         version=src.get("detail_version", 0), refresh=refresh)
 
     with ucb_classes.feed_snapshot():
         all_classes, summary = run_sources(

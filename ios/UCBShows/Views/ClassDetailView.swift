@@ -69,18 +69,10 @@ struct ClassDetailView: View {
     @ViewBuilder
     private var header: some View {
         if let url = item.imageURL {
-            AsyncImage(url: url,
-                       transaction: Transaction(animation: .easeInOut(duration: 0.25))) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                default:
-                    glyphBanner
-                }
-            }
-            .frame(height: 200)
-            .clipped()
-            .accessibilityHidden(true)
+            RemoteImage(url: url, maxPixel: 1600) { _ in glyphBanner }
+                .frame(height: 200)
+                .clipped()
+                .accessibilityHidden(true)
         } else {
             glyphBanner
                 .frame(height: 140)

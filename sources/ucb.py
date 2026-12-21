@@ -104,6 +104,13 @@ def fetch(region: str) -> list[dict]:
                 added += 1
         if not cards or added == 0:
             break
+    # Undated shows always count as upcoming, so a changed date format would
+    # otherwise publish the whole calendar as "TBA" without an error.
+    dated = [s for s in shows if s["date_raw"]]
+    unparsed = [s["date_raw"] for s in dated if not s["start"]]
+    if len(unparsed) * 2 > len(dated):
+        raise RuntimeError(f"ucb {region}: {len(unparsed)} of {len(dated)} show dates did not parse, "
+                           f"e.g. {unparsed[0]!r}")
     return shows
 
 
@@ -164,12 +171,18 @@ def og_image(soup: BeautifulSoup) -> str | None:
 _PEOPLE_SLUG = re.compile(r"/people/([^/]+)/?")
 
 
+def _main(soup: BeautifulSoup):
+    """The page's content container: <main id="content"> since late 2026,
+    #main before."""
+    return soup.select_one("#main, main, [role=main]")
+
+
 def _linked_cast(soup: BeautifulSoup) -> list[dict]:
     """Structured cast from the show page's /people/ profile links (inside
-    #main so the site nav's team links don't leak in). Preserves page order
-    (billed teams first, then members), dedupes by slug. No #main → [] —
-    never scan the whole page."""
-    main = soup.select_one("#main")
+    the main container so the site nav's team links don't leak in). Preserves
+    page order (billed teams first, then members), dedupes by slug. No
+    container → [] — never scan the whole page."""
+    main = _main(soup)
     if main is None:
         return []
     members: list[dict] = []
@@ -186,24 +199,23 @@ def _linked_cast(soup: BeautifulSoup) -> list[dict]:
 
 def detail(url: str) -> tuple[str, str, str | None, list[dict]] | None:
     """Fetch a UCB show page → (full description, cast text, hero image,
-    structured cast members), or None when the fetch fails so the enrichment
-    cache retries next run instead of remembering emptiness. The structured
-    list (names + profile slugs) is preferred; the text heuristic remains for
-    pages with no people links (e.g. unannounced ASSSSCAT guests)."""
-    try:
-        soup = BeautifulSoup(fetch_html(url), "lxml")
-    except RuntimeError:
-        return None
-    if soup.select_one("#main") is None:
+    structured cast members), or None when the page has no content container.
+    A failed fetch raises. The enrichment retries both next run instead of
+    remembering emptiness. The structured list (names + profile slugs) is
+    preferred; the text heuristic remains for pages with no people links
+    (e.g. unannounced ASSSSCAT guests)."""
+    soup = BeautifulSoup(fetch_html(url), "lxml")
+    main = _main(soup)
+    if main is None:
         # The content container moved (theme change or an interstitial that
         # passed the challenge check): nothing below can be trusted, so do
         # not cache emptiness — None makes the enrichment retry next run.
         return None
-    el = soup.select_one(".ucb-event-description")
+    el = main.select_one(".ucb-event-description")
     description = block_text(el) if el else ""
     members = _linked_cast(soup)
     if members:
         cast = _truncate(", ".join(m["name"] for m in members), _CAST_MAX)
     else:
-        cast = _extract_cast(soup.get_text("\n"))
+        cast = _extract_cast(main.get_text("\n"))
     return _truncate(description, _DESCRIPTION_MAX), cast, og_image(soup), members

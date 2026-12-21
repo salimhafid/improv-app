@@ -220,6 +220,8 @@ enum AccountWebKitTests {
         try await page.expect("!document.querySelector('form input[name=rememberme]')", "Other sites' login forms are untouched")
 
         try await testUCBSessionRefresh()
+        await testUCBSessionStaysOnUCB()
+        try await testQRPage()
         print("UCB account WebKit tests passed")
     }
 }

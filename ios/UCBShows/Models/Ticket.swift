@@ -120,3 +120,14 @@ extension Ticket {
         Show.cleanVenueName(s)
     }
 }
+
+/// What `TicketStore` does with the wallet it finds in tickets.json, which may
+/// be this device's own or one iCloud brought (see `TicketStore.load`).
+enum SavedWallet: Equatable {
+    case adopt, keepOurs, discard
+
+    static func decide(signedOut: Bool, savedIsEmpty: Bool, holdsTickets: Bool) -> SavedWallet {
+        if signedOut { return .discard }
+        return savedIsEmpty && holdsTickets ? .keepOurs : .adopt
+    }
+}

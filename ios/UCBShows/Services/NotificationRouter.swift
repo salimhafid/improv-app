@@ -137,9 +137,9 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     /// live — and, on per-class records, the class's listing `url`. Any
     /// failure (no record id, offline, timeout, no such record) resolves to
     /// the provisional school with no ids, which the Classes tab treats as
-    /// "open the school's folder".
+    /// "open the school's classes".
     func resolve(_ tap: ClassAlertTap, provisional: ClassAlertTarget) async -> ClassAlertTarget {
-        let unresolved = provisional.resolved(school: nil, classIDs: nil, pushBody: nil)
+        let unresolved = provisional.resolved(school: nil, classIDs: nil)
         guard let name = tap.recordName, !name.isEmpty else { return unresolved }
         // Built per lookup rather than stored: `CKContainer(identifier:)`
         // traps when the build lacks the iCloud entitlement, and as a stored
@@ -157,9 +157,7 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             }
             return provisional.resolved(school: record["school"] as? String,
                                         classIDs: record["classIDs"] as? String,
-                                        pushBody: record["pushBody"] as? String,
-                                        url: record["url"] as? String,
-                                        alertedAt: record.creationDate)
+                                        url: record["url"] as? String)
         } catch {
             return unresolved
         }

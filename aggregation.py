@@ -14,7 +14,7 @@ mirrors the same contract for its groups with its own loop. The contract:
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
 from dateutil import parser as dateparser
@@ -48,6 +48,26 @@ def _filter_carried(items, keep, today, log, label, sid) -> list[dict]:
     if dropped:
         log.warning("%s %s: dropped %d malformed carried item(s)", label, sid, dropped)
     return kept
+
+
+# A source marked `may_be_empty` is believed when its listing still comes back
+# empty this long after its last good scrape.
+EMPTY_ACCEPT_AFTER = timedelta(days=7)
+# Longer than any description published today; a pasted wall of text is
+# repeated on every performance of a show and downloaded by every phone.
+_DESCRIPTION_MAX = 4000
+
+
+def empty_is_real(src: dict, last_good: datetime | None, now: datetime) -> bool:
+    """Whether an empty listing means "nothing on" rather than a failed parse."""
+    return bool(src.get("may_be_empty")) and last_good is not None and now - last_good > EMPTY_ACCEPT_AFTER
+
+
+def _cap_description(item: dict) -> None:
+    text = item.get("description")
+    if isinstance(text, str) and len(text) > _DESCRIPTION_MAX:
+        cut = text[:_DESCRIPTION_MAX - 1]
+        item["description"] = (cut.rsplit(" ", 1)[0].rstrip() or cut) + "…"
 
 
 def run_sources(
@@ -86,7 +106,9 @@ def run_sources(
         today = local_today(city, now)
         interval = intervals.get(sid, default_interval)
         last = parse_dt(prev_scraped.get(sid))
-        due = force or last is None or (now - last).total_seconds() >= (interval - grace)
+        # At most half the interval, or an hourly source would always be due.
+        early = min(grace, interval // 2)
+        due = force or last is None or (now - last).total_seconds() >= interval - early
         carried = _filter_carried(previous_items.get(sid, []), keep, today, log, label, sid)
 
         def carry(*, stale: bool, error: str | None) -> None:
@@ -107,18 +129,24 @@ def run_sources(
                 x.setdefault("org", org)
                 x.setdefault("city", city)
             fresh = [x for x in items if keep(x, today)]
-            if not fresh and carried:
+            if not fresh and carried and empty_is_real(src, last, now):
+                log.warning("%s %s: still empty %s after the last good scrape; dropping %d carried",
+                            label, sid, now - last, len(carried))
+            elif not fresh and carried:
                 # A 200-OK page that parses to zero items is indistinguishable
                 # from a silent markup change; keep last-good data (flagged
                 # stale, scraped_at unchanged so the next run retries) instead
-                # of wiping the source. Legitimately empty sources have no
-                # carry and still publish empty.
+                # of wiping the source. A legitimately empty source usually
+                # has no carry and publishes empty; one whose last item ended
+                # is let go by empty_is_real above.
                 carry(stale=True, error="scraped 0 items; kept last-good data")
                 log.warning("%s %s: scraped 0 items, carried %d (possible markup change)",
                             label, sid, len(carried))
                 continue
             if on_scraped:
                 on_scraped(src, fresh)
+            for x in fresh:     # after on_scraped, which sets descriptions too
+                _cap_description(x)
             all_items.extend(fresh)
             summary.append({"id": sid, "org": org, "city": city, "count": len(fresh),
                             "ok": True, "stale": False,

@@ -32,8 +32,15 @@ func testUCBSessionRefresh() async throws {
         precondition(result, message)
     }
 
+    // WebKit starts only for an account read, not at launch or for the sheet.
+    _ = await engine.hasLoginCookie()
+    engine.beginLogin()
+    engine.endLogin()
+    expect(engine.engine == nil, "the engine web view was created before anything needed it")
+
     pages = [(200, tickets)]
     guard case .signedIn(let snapshot) = await engine.refresh() else { preconditionFailure("missed student wallet") }
+    expect(engine.engine != nil, "an account read uses the engine web view")
     expect(snapshot.name == "Test Student", "missing student identity")
     expect(requests.map(\.url) == [UCBSession.studentTicketsURL], "signed-in read should use one request")
 
@@ -91,4 +98,47 @@ func testUCBSessionRefresh() async throws {
     await engine.signOut()
     let afterLogout = await engine.hasLoginCookie()
     expect(!afterLogout, "explicit sign-out left a UCB login cookie")
+}
+
+/// Show links come from the feed: the session never loads another site's page,
+/// reads a claim off one, or posts from one.
+@MainActor
+func testUCBSessionStaysOnUCB() async {
+    let show = URL(string: "https://www.ucbcomedy.com/event/show/")!
+    let claim = "<input type='radio' data-student-claim data-event='7' data-nonce='fixture'>"
+    var landing: URL?   // where the next load ends up; nil = it fails
+    var navigations = 0
+    let engine = UCBSession(dataStore: .nonPersistent()) { web, _ in
+        navigations += 1
+        guard let landing else {
+            (web.navigationDelegate as! UCBNavigationGate).cancel()
+            return nil
+        }
+        return web.loadSimulatedRequest(URLRequest(url: landing), responseHTML: claim)
+    }
+
+    for link in ["https://example.org/event/show/", "http://ucbcomedy.com/event/show/",
+                 "https://ucbcomedy.com.example.org/event/show/"] {
+        let url = URL(string: link)!
+        let availability = await engine.claimAvailability(showURL: url)
+        let result = await engine.reserve(showURL: url)
+        precondition(!availability.available && !result.success, "claimed from \(link)")
+    }
+    precondition(navigations == 0 && engine.engine == nil, "an untrusted show link was loaded")
+
+    // The account page can't be reached: nothing is posted from a blank page.
+    let unreachable = await engine.release(order: "1", nonce: "fixture")
+    precondition(navigations == 1 && !unreachable.success && unreachable.message.contains("reach UCB"),
+                 "a release went ahead off UCB")
+
+    // A UCB link that redirects elsewhere.
+    landing = URL(string: "https://example.org/event/show/")
+    let redirected = await engine.claimAvailability(showURL: show)
+    precondition(!redirected.available, "a claim was read off another site")
+    let refused = await engine.reserve(showURL: show)
+    precondition(!refused.success && refused.message.contains("reach UCB"), "a reserve went ahead off UCB")
+
+    landing = show
+    let offered = await engine.claimAvailability(showURL: show)
+    precondition(offered.available && offered.event == "7", "a claim on www.ucbcomedy.com was missed")
 }

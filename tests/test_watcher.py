@@ -290,6 +290,40 @@ class DiffAndAlertTests(unittest.TestCase):
         self.assertNotIn("new_at", state["ucb_ny"])
 
 
+class GoneTests(unittest.TestCase):
+    """A listing that drops out of a scan and returns is not a new class."""
+
+    def _scan(self, state, *ids):
+        return [a["classIDs"] for a in
+                diff_and_alert({"magnet": {i: {"title": i} for i in ids}}, state, per_category=False)]
+
+    def test_a_returning_class_is_not_alerted_again(self):
+        state = {"magnet": {"ids": ["1", "2", "3"], "updated": "t0"}}
+        self.assertEqual(self._scan(state, "3"), [])
+        self.assertEqual(set(state["magnet"]["gone"]), {"1", "2"})
+        first_seen = dict(state["magnet"]["gone"])
+        self.assertEqual(self._scan(state, "3", "4"), ["4"])
+        self.assertEqual(state["magnet"]["gone"], first_seen, "the clock starts when a class leaves")
+        self.assertEqual(self._scan(state, "1", "2", "3", "4"), [])
+        self.assertNotIn("gone", state["magnet"])
+
+    def test_a_class_gone_for_long_is_new_again(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        state = {"magnet": {"ids": ["3"], "updated": "t0", "gone": {
+            "old": (now - timedelta(days=61)).isoformat(), "recent": (now - timedelta(days=59)).isoformat(),
+            "odd": None}}}
+        self.assertEqual(self._scan(state, "3", "old", "recent", "odd"), ["old", "odd"])
+        state = {"magnet": {"ids": ["3"], "updated": "t0", "gone": "garbage"}}
+        self.assertEqual(self._scan(state, "3", "4"), ["4"])
+
+    def test_a_section_that_changed_campus_is_not_gone(self):
+        state = {"ucb_ny": {"ids": ["1", "2"]}, "ucb_online": {"ids": []}, "ucb_la": {"ids": []}}
+        diff_and_alert({"ucb_ny": dict([_ucb("A", ["improv"], "1")]), "ucb_la": {},
+                        "ucb_online": dict([_ucb("B", ["improv"], "2", school="ucb_online")])}, state, per_category=True)
+        self.assertNotIn("gone", state["ucb_ny"])
+
+
 class NewAtStateTests(unittest.TestCase):
     """`new_at` tells the feed publisher a school had a detection its class
     feed may not show yet."""
@@ -494,8 +528,23 @@ class ComposeTests(unittest.TestCase):
             "categories": ["sketch_electives", "featured_programs", "instructor:monika smith", "instructor:monika", "instructor:smith"], "count": 1,
             "pushTitle": "New class at UCB Los Angeles",
             "pushBody": "Sketch Lab\nMonika Smith\nSketch Electives",
-            "classIDs": "ucb_la/41719", "url": "",
+            "classIDs": "ucb_la/41719", "url": "", "recordName": a["recordName"],
         })
+
+    def test_record_name_is_the_same_for_the_same_classes_only(self):
+        name = compose("ucb_ny", _item("1", when="2026-12-01"))["recordName"]
+        self.assertRegex(name, r"^alert-[0-9a-f]{32}$")
+        self.assertEqual(compose("ucb_ny", _item("1", "Retitled", when="2026-12-01"))["recordName"], name)
+        for school, item in (("ucb_ny", _item("2", when="2026-12-01")), ("ucb_la", _item("1", when="2026-12-01")),
+                             ("ucb_ny", _item("1", when="2027-03-01"))):   # next term under a reused id
+            self.assertNotEqual(compose(school, item)["recordName"], name)
+
+    def test_summary_name_covers_ids_past_the_classids_limit(self):
+        items = [_item("x" * 60 + str(i)) for i in range(40)]
+        a, b = compose_summary("ucb_ny", items), compose_summary("ucb_ny", items[:-1])
+        self.assertEqual(a["classIDs"], b["classIDs"], "both lists were cut")
+        self.assertNotEqual(a["recordName"], b["recordName"])
+        self.assertEqual(compose_summary("ucb_ny", items[::-1])["recordName"], a["recordName"])
 
     def test_record_carries_the_listing_url_and_a_summary_has_none(self):
         url = "https://ucbcomedy.com/course/?eventtemplate=12&event=41719"
@@ -675,9 +724,63 @@ class SendAlertsRetryTests(unittest.TestCase):
         self.assertEqual(unsent, [])
         self.assertEqual([env for env, _ in written], ["production"], "only the owed environment")
         record = written[0][1]
-        self.assertTrue(record["recordName"].startswith("alert-") and "-ucb_ny-improv-" in record["recordName"])
+        self.assertEqual(record["recordName"], watcher._alert_name(_OLD_BUNDLED_ALERT), "the same on every retry")
         self.assertEqual({k: v["value"] for k, v in record["fields"].items()},
                          {k: v for k, v in _OLD_BUNDLED_ALERT.items() if k != "envs"})
+
+    def test_a_record_that_already_exists_counts_as_delivered(self):
+        def responder(env, names):
+            return _FakeResponse({"records": [
+                {"recordName": names[0], "serverErrorCode": "CONFLICT", "reason": "record to insert already exists"},
+                {"recordName": names[1]},
+                {"recordName": names[2], "serverErrorCode": "THROTTLED"}]})
+        unsent, _ = self._run([_alert(cid=str(i)) for i in range(3)], responder)
+        self.assertEqual([a["classIDs"] for a in unsent], ["2"], "any other error stays pending")
+
+    def test_repeats_of_one_alert_are_written_once_to_every_environment_owed(self):
+        names = []
+
+        def responder(env, batch):
+            names.append((env, len(batch)))
+            return self._accepted(env, batch)
+        unsent, _ = self._run([dict(_alert(), envs=["production"]), _alert()], responder)
+        self.assertEqual((unsent, names), ([], [("development", 1), ("production", 1)]))
+
+    def _with_poison(self, code, count=5, urls=False):
+        import io, urllib.error
+        alerts = [_url_alert(str(i)) if urls else _alert(cid=str(i)) for i in range(count)]
+        poison = watcher._alert_name(alerts[2])
+
+        def responder(env, names):
+            if poison in names:
+                raise urllib.error.HTTPError("u", code, "no", {}, io.BytesIO(b"bad record"))
+            return self._accepted(env, names)
+        return self._run(alerts, responder)
+
+    def test_one_bad_record_does_not_hold_back_the_rest(self):
+        for code in (400, 413):
+            for count, urls in ((5, False), (5, True), (200, True)):
+                with self.subTest(code=code, count=count, urls=urls), \
+                     self.assertLogs("ucb.watcher", level="WARNING") as logs:
+                    unsent, _ = self._with_poison(code, count, urls)
+                    self.assertEqual([(a["classIDs"], a["envs"]) for a in unsent],
+                                     [("2", ["development", "production"])])
+                    self.assertTrue(any("on its own" in line for line in logs.output))
+
+    def test_refusals_of_the_sender_and_uncertain_failures_are_not_split(self):
+        for code in (401, 403, 429, 503):
+            unsent, calls = self._with_poison(code)
+            self.assertEqual((len(unsent), calls), (5, ["development", "production"]), code)
+
+    def test_a_request_refused_whatever_it_holds_is_split_a_bounded_number_of_times(self):
+        import io, urllib.error
+
+        def responder(env, names):
+            raise urllib.error.HTTPError("u", 400, "no", {}, io.BytesIO(b"schema"))
+        alerts = [_url_alert(str(i)) for i in range(200)]
+        unsent, calls = self._run(alerts, responder)
+        self.assertEqual([a["classIDs"] for a in unsent], [str(i) for i in range(200)], "nothing is dropped")
+        self.assertLessEqual(len(calls), 2 * (watcher._MAX_SPLIT_REQUESTS + 2))
 
     def test_incomplete_or_unrelated_acknowledgements_remain_pending(self):
         for response in ({}, [], {"records": []}, {"records": [{}]},
@@ -1091,6 +1194,78 @@ class MainAtLeastOnceTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual([(a["classIDs"], a.get("envs")) for a in sent], [("ucb_ny/2", ["production"])])
         self.assertNotIn(watcher.PENDING_KEY, state)
+
+    def test_a_failed_write_leaves_the_old_state_whole(self):
+        import os
+        watcher.save_state({"ucb_ny": {"ids": ["1"]}})
+        with self.assertRaises(TypeError):
+            watcher.save_state({"a": 1, "z": {1}})     # fails after part of the file was written
+        self.assertEqual(watcher.load_state(), {"ucb_ny": {"ids": ["1"]}})
+        self.assertEqual(os.listdir(self.dir), ["state.json"])
+
+    def _send_pending(self, send_result):
+        with patch.object(watcher, "scan_ucb", side_effect=AssertionError("scanned")), \
+             patch.object(watcher, "scan_others", side_effect=AssertionError("scanned")):
+            return self._main({}, send_result, argv=("--send-pending",))
+
+    def test_park_then_send_pending_across_runs(self):
+        """The workflow's order. What is committed is the state as --park left
+        it, so each run starts with the alerts the last one already sent."""
+        watcher.save_state({"ucb_ny": {"ids": ["1"]}})
+        delivered = set()
+
+        def cloudkit(alerts):       # creating an existing record is accepted, not pushed
+            delivered.update(watcher._alert_name(a) for a in alerts)
+            return []
+
+        def run(*ids):
+            _, settled, _ = self._send_pending(cloudkit)
+            scanned = {"ucb_ny": dict(_ucb(i, ["improv"], i) for i in ids)}
+            rc, sent, committed = self._main(scanned, cloudkit, argv=("--ucb", "--park"))
+            self.assertEqual((rc, sent), (0, []), "--park sends nothing")
+            _, fresh, after = self._send_pending(cloudkit)
+            self.assertNotIn(watcher.PENDING_KEY, after)
+            watcher.save_state(committed)       # the runner's later changes are lost
+            return ([[a["classIDs"] for a in batch] for batch in (settled, fresh)],
+                    [a["classIDs"] for a in committed.get(watcher.PENDING_KEY, [])])
+        self.assertEqual(run("1", "2"), ([[], ["ucb_ny/2"]], ["ucb_ny/2"]))
+        self.assertEqual(run("1", "2", "3"), ([["ucb_ny/2"], ["ucb_ny/3"]], ["ucb_ny/3"]))
+        self.assertEqual(run("1", "2", "3"), ([["ucb_ny/3"], []], []), "nothing accumulates")
+        self.assertEqual(len(delivered), 2, "one record per class")
+
+    def test_park_keeps_what_an_earlier_run_could_not_deliver(self):
+        old = dict(_alert(cid="old"), envs=["production"])
+        watcher.save_state({"ucb_ny": {"ids": ["1"]}, watcher.PENDING_KEY: [old]})
+        rc, _, state = self._send_pending(lambda alerts: alerts)
+        self.assertEqual((rc, state[watcher.PENDING_KEY]), (1, [old]))
+        self._main({"ucb_ny": dict([_ucb("A", ["improv"], "1"), _ucb("B", ["improv"], "2")])}, None,
+                   argv=("--ucb", "--park"))
+        self.assertEqual([a["classIDs"] for a in watcher.load_state()[watcher.PENDING_KEY]], ["old", "ucb_ny/2"])
+
+    def test_a_lost_state_detects_the_same_classes_under_the_same_name(self):
+        scanned = {"ucb_ny": dict([_ucb("A", ["improv"], "1"), _ucb("B", ["improv"], "2")])}
+        names = []
+        for _ in range(2):
+            watcher.save_state({"ucb_ny": {"ids": ["1"]}})
+            _, sent, _ = self._main(scanned, lambda alerts: [])
+            names.append([watcher._alert_name(a) for a in sent])
+        self.assertEqual(names[0], names[1])
+
+    def test_a_small_school_may_stay_empty_after_a_week(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        for days, marked, rc in ((6, True, 1), (8, True, 0), (8, False, 1)):
+            with self.subTest(days=days, marked=marked):
+                source = {"id": "wgis_ny", "fetch": lambda: [], "may_be_empty": marked}
+                stamp = (now - timedelta(days=days)).isoformat()
+                watcher.save_state({"wgis_ny": {"ids": ["w/1"], "updated": stamp}})
+                with patch("sources.CLASS_SOURCES", [source]):
+                    got, sent, state = self._main({}, lambda alerts: [], argv=("--all",))
+                    self.assertEqual((got, sent, state["wgis_ny"]["ids"]), (rc, [], ["w/1"]))
+                    self.assertEqual("_failed_other_scans" in state, rc == 1)
+                    source["fetch"] = lambda: [{"id": "w/1", "title": "Back"}]
+                    got, sent, _ = self._main({}, lambda alerts: [], argv=("--all",))
+                    self.assertEqual((got, sent), (0, []), "the class returning is not new")
 
     def test_clean_run_exits_zero_and_parks_nothing(self):
         watcher.save_state({"ucb_ny": {"ids": []}, "ucb_la": {"ids": []}, "ucb_online": {"ids": []}})

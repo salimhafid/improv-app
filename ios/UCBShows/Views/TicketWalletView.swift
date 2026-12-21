@@ -55,9 +55,13 @@ struct TicketWalletView: View {
                 .onChange(of: tickets.reserved) { _, _ in openDeepLink(app.openTicketID) }
                 .onChange(of: tickets.studentID) { _, _ in openDeepLink(app.openTicketID) }
                 // A heart-reminder tap: open that show from the I'm-Going list.
-                // `onAppear` covers a cold launch where the id was set before
-                // this tab was ever built; the retry covers an iCloud reload.
-                .onAppear { openShowDeepLink(app.openShowID) }
+                // `onAppear` covers an id set before this tab was ever built
+                // (a ticket's too, which must not wait for the sync above);
+                // the retry covers an iCloud reload.
+                .onAppear {
+                    openShowDeepLink(app.openShowID)
+                    openDeepLink(app.openTicketID)
+                }
                 .onChange(of: app.openShowID) { _, id in openShowDeepLink(id) }
                 .onChange(of: going.shows) { _, _ in openShowDeepLink(app.openShowID) }
         }

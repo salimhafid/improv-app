@@ -42,6 +42,18 @@ class UCBFeedHealthTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_missing_show_details_warn_without_failing(self):
+        path = self.write("shows.json", self.shows)
+        self.write("classes.json", self.classes)
+        payload = json.loads(path.read_text())
+        payload["shows"] = ([{"source": "ucb_ny", "detail_done": i == 0} for i in range(3)]
+                            + [{"source": "ucb_la", "detail_done": True}, {"source": "magnet"}])
+        path.write_text(json.dumps(payload))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("shows.json/ucb_ny: only 1 of 3 shows", result.stdout)
+        self.assertNotIn("ucb_la:", result.stdout)
+
     def test_new_publication_with_an_old_success_fails(self):
         self.classes[0]["scraped_at"] = (self.now - timedelta(hours=3)).isoformat()
         self.write("classes.json", self.classes)

@@ -54,10 +54,14 @@ final class ShowsStore {
     /// same frame would thrash the cache to a 0% hit rate.
     @ObservationIgnored private var sectionCache: (key: SectionKey, sections: [DaySection])?
 
-    /// Bumped on every feed apply. Deliberately NOT `@ObservationIgnored`:
+    /// `dayStamp` as of the last `feedVersion`.
+    @ObservationIgnored private var shownDays: [Date] = []
+
+    /// Bumped on every feed apply, when a day turns and when a listed show
+    /// expires. Deliberately NOT `@ObservationIgnored`:
     /// reading it in `sections` is what registers the view's dependency on the
-    /// feed on the cache-hit path, where `allShows` is never touched. Only ever
-    /// written from `apply`, never during body evaluation.
+    /// feed on the cache-hit path, where `allShows` is never touched. Never
+    /// written during body evaluation.
     private(set) var feedVersion = 0
 
     /// Diagnostic: how many times the sections were actually rebuilt, i.e. the
@@ -141,13 +145,30 @@ final class ShowsStore {
     }
 
     /// Check on launch, foreground, and while the app is open.
-    func refreshIfStale(maxAge: TimeInterval = 300) async {
+    /// The feed is published twice a day, so most checks find nothing new.
+    func refreshIfStale(maxAge: TimeInterval = 1800) async {
+        refreshSectionsIfOutdated()
         await loader.refreshIfStale(maxAge: maxAge, apply: apply)
     }
 
     /// A user action or class alert revalidates even a recently checked feed.
     func refresh(force: Bool = true) async {
+        refreshSectionsIfOutdated()
         await loader.refresh(force: force, apply: apply)
+    }
+
+    /// An unchanged feed isn't applied again, so the list has to be moved on
+    /// here: "Today" once a venue's midnight passes, and last night's shows
+    /// once their grace runs out, hours after it.
+    private func refreshSectionsIfOutdated() {
+        guard !allShows.isEmpty else { return }
+        let days = dayStamp()
+        let cutoffs = pastCutoffs()
+        let listsPast = sectionCache?.sections.contains { $0.shows.contains { isPast($0, cutoffs: cutoffs) } } ?? false
+        guard days != shownDays || listsPast else { return }
+        shownDays = days
+        feedVersion &+= 1
+        sectionCache = nil
     }
 
     /// The single write path for show data — both loaders above go through it,
@@ -159,6 +180,7 @@ final class ShowsStore {
         }
         lastUpdated = payload.generatedAt.flatMap(DateUtils.parseTimestamp)
         sourcesInfo = payload.sources ?? []
+        shownDays = dayStamp()
         feedVersion &+= 1
         sectionCache = nil
     }

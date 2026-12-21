@@ -56,24 +56,13 @@ enum QRRender {
         await cachedImage(svg: svg)?.pngData()
     }
 
-    /// Wrap raw `<svg>…</svg>` markup in a minimal white card so any scanner
-    /// sees maximum contrast regardless of the app's theme.
-    private static func html(for svg: String) -> String {
-        """
-        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>html,body{margin:0;height:100%;background:#fff}
-        .wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:3%}
-        .wrap svg{width:100%;height:100%;display:block}</style></head>
-        <body><div class="wrap">\(svg)</div></body></html>
-        """
-    }
-
     /// Rasterize QR SVG markup to a square image via a throwaway off-screen
     /// web view. Bounded by a timeout and resumed on every terminal navigation
     /// outcome, so a stuck render can never hang the caller.
     @MainActor
     private static func rasterizeImage(svg: String, side: CGFloat) async -> UIImage? {
-        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: side, height: side))
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: side, height: side),
+                            configuration: QRPage.configuration())
         web.isOpaque = true
         web.backgroundColor = .white
 
@@ -81,7 +70,7 @@ enum QRRender {
             let delegate = LoadThenSnapshot(side: side) { cont.resume(returning: $0) }
             web.navigationDelegate = delegate
             objc_setAssociatedObject(web, &Self.delegateKey, delegate, .OBJC_ASSOCIATION_RETAIN)
-            web.loadHTMLString(html(for: svg), baseURL: nil)
+            web.loadHTMLString(QRPage.html(for: svg), baseURL: nil)
             Task {                       // hard timeout backstop
                 try? await Task.sleep(for: .seconds(4))
                 delegate.timeout(web)
@@ -161,6 +150,9 @@ struct QRCodeView: View {
                 Image(systemName: "qrcode")
                     .font(.system(size: 44))
                     .foregroundStyle(.tertiary)
+            } else {
+                // Still rendering. Gray, since the card is white in dark mode too.
+                ProgressView().tint(.gray)
             }
         }
         .task(id: svg) {

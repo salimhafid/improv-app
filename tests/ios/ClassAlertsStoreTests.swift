@@ -48,6 +48,7 @@ enum PushRegistrationDelegate {
     var onSave: (() -> Void)?
     var onRead: (() throws -> Void)?
     var deleted = [String]()
+    private(set) var reads = 0
 
     func configuredWith<R>(configuration: CKOperation.Configuration,
                            body: (TestDatabase) async throws -> R) async rethrows -> R {
@@ -56,6 +57,7 @@ enum PushRegistrationDelegate {
     }
 
     func allSubscriptions() async throws -> [CKSubscription] {
+        reads += 1
         let hook = onRead
         onRead = nil
         try hook?()
@@ -115,6 +117,32 @@ enum PushRegistrationDelegate {
         try await expectEventually("iCloud master-on must register this foreground device and subscribe") {
             subscriptions == [magnet] && app.registrations > 0 && !pending
         }
+
+        // Every glance at Control Center is a foreground: one that follows a
+        // clean reconcile re-registers but leaves CloudKit alone.
+        var reads = db.reads
+        func armed(_ expected: Int, _ reason: String, force: Bool = false) async {
+            await store.armOnLaunch(force: force)
+            precondition(db.reads == reads + expected, reason)
+            reads = db.reads
+        }
+        let registered = app.registrations
+        await armed(0, "a reconcile isn't repeated straight after a clean one")
+        precondition(app.registrations == registered + 1, "the device still registers on every foreground")
+        await armed(1, "a forced one always runs", force: true)
+        store.now = { Date().addingTimeInterval(3601) }
+        await armed(1, "an hour later it reconciles again")
+        store.now = { Date() }
+        await armed(1, "a clock set back doesn't extend the hour")
+        defaults.set(true, forKey: "classAlertSyncPending")
+        await armed(1, "an owed reconcile is never skipped")
+        db.onRead = { throw URLError(.notConnectedToInternet) }
+        await armed(1, "the failing reconcile runs", force: true)
+        await armed(1, "a failed reconcile is retried at the next foreground")
+        await armed(0, "and trusted once it succeeds")
+        db.subscriptions = [:]
+        await store.armIfNeeded()
+        precondition(subscriptions == [magnet], "the Class Alerts screen restores subscriptions deleted elsewhere")
 
         NotificationAuth.authorization = .denied
         let registrations = app.registrations

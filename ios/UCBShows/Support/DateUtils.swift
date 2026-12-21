@@ -25,12 +25,65 @@ enum DateUtils {
     /// midnight from the date prefix would silently mask a scraper regression
     /// as a "Time TBA" show at the wrong instant.
     static func parse(_ value: String, in tz: TimeZone) -> Date? {
+        if let date = parseFixed(value, in: tz) { return date }
         switch value.count {
         case 10: return formatter(.dateOnly, in: tz).date(from: value)
         case 16: return formatter(.dateTime, in: tz).date(from: value + ":00")
         case 19: return formatter(.dateTime, in: tz).date(from: value)
         default: return nil
         }
+    }
+
+    /// The same answer as the formatters below for every value the feeds emit,
+    /// without them: `DateFormatter` was two thirds of the shows decode. Nil
+    /// means "not sure", and the formatter decides: other spellings, impossible
+    /// dates, and a time the spring clock change skips.
+    static func parseFixed(_ value: String, in tz: TimeZone) -> Date? {
+        let bytes = Array(value.utf8)
+        guard bytes.count == 10 || bytes.count == 16 || bytes.count == 19 else { return nil }
+        func number(_ range: Range<Int>) -> Int? {
+            var n = 0
+            for byte in bytes[range] {
+                guard (48...57).contains(byte) else { return nil }
+                n = n * 10 + Int(byte - 48)
+            }
+            return n
+        }
+        func separator(_ i: Int, _ character: Unicode.Scalar) -> Bool { bytes[i] == UInt8(ascii: character) }
+
+        guard separator(4, "-"), separator(7, "-"),
+              let year = number(0..<4), let month = number(5..<7), let day = number(8..<10),
+              year >= 1900, (1...12).contains(month) else { return nil }
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        let lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        guard (1...lengths[month - 1]).contains(day) else { return nil }
+
+        var hour = 0, minute = 0, second = 0
+        if bytes.count >= 16 {
+            guard separator(10, "T"), separator(13, ":"),
+                  let h = number(11..<13), let m = number(14..<16), h < 24, m < 60 else { return nil }
+            hour = h; minute = m
+        }
+        if bytes.count == 19 {
+            guard separator(16, ":"), let s = number(17..<19), s < 60 else { return nil }
+            second = s
+        }
+
+        // Days since 1970-01-01, counting years from March so that a leap day
+        // comes last.
+        let y = month > 2 ? year : year - 1
+        let dayOfYear = (153 * ((month + 9) % 12) + 2) / 5 + day - 1
+        let days = 365 * y + y / 4 - y / 100 + y / 400 + dayOfYear - 719_468
+        let local = Date(timeIntervalSince1970: Double(days * 86_400 + hour * 3600 + minute * 60 + second))
+        // The zone's offset on either side of any clock change nearby. The
+        // later side goes first: an hour that occurs twice in autumn is the
+        // second one, as the formatter has it.
+        for probe in [86_400.0, -86_400.0] {
+            let offset = tz.secondsFromGMT(for: local.addingTimeInterval(probe))
+            let date = local.addingTimeInterval(-Double(offset))
+            if tz.secondsFromGMT(for: date) == offset { return date }
+        }
+        return nil
     }
 
     /// `yyyy-MM-dd` bucket key in the venue's local day.

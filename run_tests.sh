@@ -1,88 +1,139 @@
 #!/bin/bash
 # Run the whole offline test suite: Python (scrapers + aggregators) and the
-# Swift logic harness (models, date utils, section building — compiled straight
-# against the app sources, no Xcode test target). Fails on the first suite that
-# fails.
+# Swift harnesses (compiled straight against the app sources, no Xcode test
+# target). The suites are independent, so they build and run side by side, a
+# few at a time (JOBS overrides how many). Each writes its own log; a failing
+# one's is printed whole, and any failure fails the script.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-echo "── Python tests ──────────────────────────────────────"
-# REFRESH_DETAILS is the scraper's opt-in re-scrape switch; exported in a
-# shell it would flip three aggregator tests. PYTHON overrides the venv.
-env -u REFRESH_DETAILS "${PYTHON:-.venv/bin/python}" -m unittest discover -s tests
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/improv-tests.XXXXXX")"
+JOBS="${JOBS:-4}"
+APP=ios/UCBShows
+suites=()
 
-echo "── Swift logic tests ─────────────────────────────────"
-BUILD_DIR="$(mktemp -d)"
-trap 'rm -rf "$BUILD_DIR"' EXIT
-BIN="$BUILD_DIR/improv_logic_tests"
-# Only files free of UIKit/SwiftUI/UserNotifications imports can be here —
-# the harness links as a macOS command-line binary.
-xcrun swiftc -parse-as-library -o "$BIN" \
-  ios/UCBShows/Support/DateUtils.swift \
-  ios/UCBShows/Models/Show.swift \
-  ios/UCBShows/Models/Ticket.swift \
-  ios/UCBShows/Models/Venue.swift \
-  ios/UCBShows/Models/Class.swift \
-  ios/UCBShows/Models/ClassCurriculum.swift \
-  ios/UCBShows/Services/ClassAlertPreferences.swift \
-  ios/UCBShows/Services/ClassAlertsAccessPolicy.swift \
-  ios/UCBShows/Services/NotificationDeliveryStatus.swift \
-  ios/UCBShows/Models/Source.swift \
-  ios/UCBShows/Models/Filters.swift \
-  ios/UCBShows/Models/Talent.swift \
-  ios/UCBShows/Support/AppSupport.swift \
-  ios/UCBShows/Support/SearchText.swift \
-  ios/UCBShows/Services/FeedService.swift \
-  ios/UCBShows/Services/ReminderPlan.swift \
-  ios/UCBShows/Services/ShowsStore.swift \
-  ios/UCBShows/Services/ClassesStore.swift \
-  ios/UCBShows/Services/TalentStore.swift \
+mkdir "$WORK/bin"
+# The logs stay behind; the binaries don't.
+trap 'rm -rf "${WORK:?}/bin"' EXIT
+trap 'kill $(jobs -rp) 2>/dev/null; exit 130' INT TERM
+
+# suite <name> <command...>: run it in the background once a slot is free.
+suite() {
+  local name="$1"
+  shift
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.1; done
+  suites+=("$name")
+  (
+    status=0
+    "$@" >"$WORK/$name.log" 2>&1 || status=$?
+    echo "$status" >"$WORK/$name.status"
+  ) &
+}
+
+# swift_suite <name> <sources...>: compile a macOS command-line binary and run
+# it. Only files free of UIKit/SwiftUI imports can be here.
+swift_suite() {
+  local name="$1"
+  shift
+  suite "$name" build_and_run "$WORK/bin/$name" "$@"
+}
+build_and_run() {
+  local bin="$1"
+  shift
+  xcrun swiftc -parse-as-library -o "$bin" "$@" && "$bin"
+}
+
+# The longest first.
+swift_suite improv_logic_tests \
+  $APP/Support/DateUtils.swift \
+  $APP/Models/Show.swift \
+  $APP/Models/Ticket.swift \
+  $APP/Models/Venue.swift \
+  $APP/Models/Class.swift \
+  $APP/Models/ClassCurriculum.swift \
+  $APP/Services/ClassAlertPreferences.swift \
+  $APP/Services/ClassAlertsAccessPolicy.swift \
+  $APP/Services/NotificationDeliveryStatus.swift \
+  $APP/Models/Source.swift \
+  $APP/Models/Filters.swift \
+  $APP/Models/Talent.swift \
+  $APP/Support/AppSupport.swift \
+  $APP/Support/SearchText.swift \
+  $APP/Services/FeedService.swift \
+  $APP/Services/ReminderPlan.swift \
+  $APP/Services/ShowsStore.swift \
+  $APP/Services/ClassesStore.swift \
+  $APP/Services/TalentStore.swift \
   tests/ios/ClassAlertPreferenceTests.swift \
   tests/ios/ClassAlertsAccessTests.swift \
   tests/ios/NotificationDeliveryTests.swift \
   tests/ios/LogicTests.swift
-"$BIN"
 
-echo "── Class alert registration and sync tests ────────────"
-xcrun swiftc -parse-as-library -o "$BUILD_DIR/class_alert_store_tests" \
-  ios/UCBShows/Services/ClassAlertPreferences.swift \
-  ios/UCBShows/Services/NotificationDeliveryStatus.swift \
-  ios/UCBShows/Services/ClassAlertsStore.swift \
-  tests/ios/ClassAlertsStoreTests.swift
-"$BUILD_DIR/class_alert_store_tests"
-
-echo "── Notification routing tests ─────────────────────────"
-xcrun swiftc -parse-as-library -o "$BUILD_DIR/notification_router_tests" \
-  ios/UCBShows/Support/DateUtils.swift \
-  ios/UCBShows/Support/AppSupport.swift \
-  ios/UCBShows/Support/SearchText.swift \
-  ios/UCBShows/Models/Show.swift \
-  ios/UCBShows/Models/Talent.swift \
-  ios/UCBShows/Models/Class.swift \
-  ios/UCBShows/Models/ClassCurriculum.swift \
-  ios/UCBShows/Models/Source.swift \
-  ios/UCBShows/Services/FeedService.swift \
-  ios/UCBShows/Services/ClassesStore.swift \
-  ios/UCBShows/Services/NotificationRouter.swift \
-  tests/ios/NotificationRouterTests.swift
-"$BUILD_DIR/notification_router_tests"
-
-echo "── UCB account restoration and lifecycle tests ─────────"
-xcrun swiftc -parse-as-library -o "$BUILD_DIR/ucb_account_store_tests" \
-  ios/UCBShows/Services/UCBAccountStore.swift \
-  tests/ios/UCBAccountStoreTests.swift
-"$BUILD_DIR/ucb_account_store_tests"
-
-echo "── UCB account WebKit tests ───────────────────────────"
-xcrun swiftc -parse-as-library -o "$BUILD_DIR/ucb_account_tests" \
-  ios/UCBShows/Support/DateUtils.swift \
-  ios/UCBShows/Support/UCBWebOrigin.swift \
-  ios/UCBShows/Models/Source.swift \
-  ios/UCBShows/Models/Venue.swift \
-  ios/UCBShows/Models/Show.swift \
-  ios/UCBShows/Models/Ticket.swift \
-  ios/UCBShows/Services/UCBSession.swift \
+# UCB account pages, in WebKit.
+swift_suite ucb_account_tests \
+  $APP/Support/DateUtils.swift \
+  $APP/Support/UCBWebOrigin.swift \
+  $APP/Models/Source.swift \
+  $APP/Models/Venue.swift \
+  $APP/Models/Show.swift \
+  $APP/Models/Ticket.swift \
+  $APP/Services/UCBSession.swift \
+  $APP/Services/QRPage.swift \
+  tests/ios/QRPageTests.swift \
   tests/ios/UCBWebOriginTests.swift \
   tests/ios/UCBSessionRefreshTests.swift \
   tests/ios/UCBAccountPageTests.swift
-"$BUILD_DIR/ucb_account_tests"
+
+# REFRESH_DETAILS is the scraper's opt-in re-scrape switch; exported in a
+# shell it would flip three aggregator tests. PYTHON overrides the venv.
+suite python env -u REFRESH_DETAILS "${PYTHON:-.venv/bin/python}" -m unittest discover -s tests
+
+swift_suite notification_router_tests \
+  $APP/Support/DateUtils.swift \
+  $APP/Support/AppSupport.swift \
+  $APP/Support/SearchText.swift \
+  $APP/Models/Show.swift \
+  $APP/Models/Talent.swift \
+  $APP/Models/Class.swift \
+  $APP/Models/ClassCurriculum.swift \
+  $APP/Models/Source.swift \
+  $APP/Services/FeedService.swift \
+  $APP/Services/ClassesStore.swift \
+  $APP/Services/NotificationRouter.swift \
+  tests/ios/NotificationRouterTests.swift
+
+# Class alert registration and subscription sync.
+swift_suite class_alert_store_tests \
+  $APP/Services/ClassAlertPreferences.swift \
+  $APP/Services/NotificationDeliveryStatus.swift \
+  $APP/Services/ClassAlertsStore.swift \
+  tests/ios/ClassAlertsStoreTests.swift
+
+swift_suite going_store_tests \
+  $APP/Support/DateUtils.swift \
+  $APP/Models/Show.swift \
+  $APP/Models/Source.swift \
+  $APP/Services/ReminderPlan.swift \
+  $APP/Services/GoingStore.swift \
+  tests/ios/GoingStoreTests.swift
+
+# UCB sign-in restoration and lifecycle.
+swift_suite ucb_account_store_tests \
+  $APP/Services/UCBAccountStore.swift \
+  tests/ios/UCBAccountStoreTests.swift
+
+wait
+
+failed=0
+for name in "${suites[@]}"; do
+  status="$(cat "$WORK/$name.status" 2>/dev/null || echo "no result")"
+  if [ "$status" = 0 ]; then
+    echo "ok    $name: $(grep -v '^$' "$WORK/$name.log" | tail -1)"
+  else
+    failed=1
+    echo "FAIL  $name ($status)"
+    sed 's/^/  | /' "$WORK/$name.log"
+  fi
+done
+echo "Logs: $WORK (${SECONDS}s)"
+exit "$failed"

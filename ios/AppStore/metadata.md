@@ -94,7 +94,7 @@ improv,comedy,ucb,standup,sketch,shows,tonight,magnet,annoyance,theater,tickets,
   ticket QR codes) or goes to the third party the user chose to talk to (UCB
   when signing in / reserving; Google when using Google Calendar). Class
   alerts register a CloudKit subscription recording the user's school /
-  category picks so Apple can deliver the push. Answer the questionnaire from
+  category / instructor-name picks so Apple can deliver the push. Answer the questionnaire from
   PRIVACY.md — "Data Not Collected" is the honest answer for data *we*
   collect, but re-read Apple's current definitions before submitting.
 - 1.8's Class Alerts purchase doesn't change that: Apple processes the

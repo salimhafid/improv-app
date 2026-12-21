@@ -49,8 +49,6 @@ def local_today(city: str, now: datetime | None = None) -> date:
     return now.astimezone(CITY_TZ.get(city, CITY_TZ["New York"])).date()
 
 
-# Statuses a retry will not change.
-_NO_RETRY_STATUSES = {401, 403, 404, 410, 429}
 # (host, status) pairs whose body has already been logged this process, so a
 # refusing host is captured once for diagnosis instead of on every URL.
 _logged_bodies: set[tuple[str, int]] = set()
@@ -62,9 +60,17 @@ class Challenged(RuntimeError):
     keeps its last good data and is tried again on the next scheduled run."""
 
 
+class NotFound(RuntimeError):
+    """404 or 410: the page is gone, as opposed to a site that could not be
+    read, so a caller may skip the page without losing data."""
+
+
+# "Just a moment" counts only as the page's title: a listing's copy can say it.
+_CHALLENGE = re.compile(r"<title[^>]*>\s*just a moment|cf_chl|sgcaptcha", re.I)
+
+
 def _looks_challenged(body: str) -> bool:
-    low = body.lower()
-    return "just a moment" in low or "cf_chl" in low or "sgcaptcha" in low
+    return bool(_CHALLENGE.search(body))
 
 
 def _log_bad_response(url: str, resp) -> None:
@@ -78,9 +84,9 @@ def _log_bad_response(url: str, resp) -> None:
 def _request(method: str, url: str, *, data=None, as_json: bool = False, retries: int = 3):
     """One request, retried with backoff only for network errors, server
     errors and an undecodable body. Returns the body text, or the decoded
-    JSON when as_json. Raises RuntimeError on failure, and its subclass
-    Challenged — at once, with no second attempt — when the site answers with
-    a challenge or a refusal."""
+    JSON when as_json. Raises RuntimeError on failure, and at once, with no
+    second attempt, one of its subclasses: Challenged when the site answers
+    with a challenge or a refusal, NotFound for a missing page."""
     last_err = None
     attempts = 0
     for attempt in range(retries):
@@ -90,25 +96,29 @@ def _request(method: str, url: str, *, data=None, as_json: bool = False, retries
         except Exception as e:  # noqa: BLE001
             last_err = repr(e)
         else:
-            challenged = resp.status_code == 202 or _looks_challenged(resp.text)
+            challenged = False
             payload = None
-            if resp.status_code == 200 and as_json and not challenged:
+            if resp.status_code == 200 and as_json:
                 try:
+                    # Decodable JSON is the answer, whatever its text says.
                     payload = resp.json()
                 except ValueError as e:
                     last_err = f"non-JSON body: {e}"
-            elif resp.status_code == 200 and not challenged:
-                payload = resp.text
+                    challenged = _looks_challenged(resp.text)
             else:
-                last_err = f"status={resp.status_code} challenged={challenged}"
+                challenged = resp.status_code == 202 or _looks_challenged(resp.text)
+                if resp.status_code == 200 and not challenged:
+                    payload = resp.text
+                else:
+                    last_err = f"status={resp.status_code} challenged={challenged}"
             if payload is not None:
                 log.info("fetched %s (%d bytes)", url, len(resp.text))
                 return payload
             _log_bad_response(url, resp)
             if challenged or resp.status_code in (401, 403, 429):
                 raise Challenged(f"{url} refused the request ({last_err}); not retrying")
-            if resp.status_code in _NO_RETRY_STATUSES:
-                break
+            if resp.status_code in (404, 410):
+                raise NotFound(f"failed to fetch {url}: {last_err}")
         if attempt < retries - 1:
             time.sleep(2 ** attempt)
     raise RuntimeError(f"failed to fetch {url} after {attempts} attempts: {last_err}")
@@ -164,6 +174,13 @@ def block_text(el) -> str:
     return text.strip()
 
 
+def no_surrogates(text: str) -> str:
+    """Replace lone surrogates (an emoji cut in half by a system that counts
+    UTF-16 units) with "?". They cannot be encoded, so lxml and file writes
+    raise on them. Whole emoji are untouched."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def clean(text) -> str:
     """Collapse whitespace. Tolerates non-string CMS values (ints, lists, dicts)
     so a single odd field skips rather than crashing a whole source."""
@@ -171,7 +188,7 @@ def clean(text) -> str:
         return ""
     if not isinstance(text, str):
         text = str(text)
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", no_surrogates(text)).strip()
 
 
 def safe_url(url) -> str:
@@ -192,7 +209,7 @@ def strip_html(s) -> str:
         return ""
     if not isinstance(s, str):
         return clean(s)
-    return clean(BeautifulSoup(s, "lxml").get_text(" "))
+    return clean(BeautifulSoup(no_surrogates(s), "lxml").get_text(" "))
 
 
 # A trailing end time ("7:00 PM - 9:00 PM"): the range trigger below would
@@ -200,6 +217,11 @@ def strip_html(s) -> str:
 # un-spaced "-9:00" as a UTC offset.
 _TRAILING_END_TIME = re.compile(
     r"(\d{1,2}(?::\d{2})?\s*[AaPp]\.?[Mm]\.?)\s*[–—-]\s*\d{1,2}(?::\d{2})?\s*[AaPp]\.?[Mm]\.?\s*$")
+
+
+# UCB writes "7:00 PM EST". The feed is venue-local, so the zone adds nothing,
+# and dateutil is going to raise on a zone name it does not know.
+_TRAILING_ZONE = re.compile(r"\s+[ECMP][SD]?T\s*$")
 
 
 def parse_datetime(date_raw: str):
@@ -212,6 +234,7 @@ def parse_datetime(date_raw: str):
     if not date_raw:
         return None, None, False
     text = date_raw.replace("\xa0", " ").strip()
+    text = _TRAILING_ZONE.sub("", text)
     text = _TRAILING_END_TIME.sub(r"\1", text)
 
     if re.search(r"\d\s*[–—-]\s*[A-Za-z0-9]", text):

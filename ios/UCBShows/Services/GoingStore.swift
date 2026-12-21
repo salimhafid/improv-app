@@ -17,6 +17,8 @@ final class GoingStore {
 
     private var ids: Set<String> = []
     private let fileURL: URL
+    /// The latest shows feed, reapplied when iCloud brings an older snapshot.
+    @ObservationIgnored private var feed: [Show] = []
 
     /// Keep a show listed until well after it has started (people arrive late,
     /// and "what was that show called?" outlives the start time by a bit).
@@ -75,13 +77,14 @@ final class GoingStore {
             AppSupport.moveAside(fileURL)
             return
         }
-        // Quietly drop shows that are long over.
+        // Quietly drop shows that are long over — in memory only. Saving here
+        // would push this device's list to iCloud before it has heard of
+        // hearts made on another one, and erase them.
         let cutoff = Date().addingTimeInterval(-Self.expiryGrace)
         let previous = ids
-        shows = saved.filter { ($0.startDate ?? .distantFuture) > cutoff }
+        shows = (Self.refreshed(saved, from: feed) ?? saved).filter { ($0.startDate ?? .distantFuture) > cutoff }
         ids = Set(shows.map(\.id))
         sort()
-        if shows.count != saved.count { save() }
         // A show un-hearted on another device arrives here as an absence:
         // `armReminders` only walks the new list, so its pending reminder
         // would otherwise still fire on this one.
@@ -89,11 +92,38 @@ final class GoingStore {
         armReminders()
     }
 
+    /// Adopt what the feed now says about the saved shows, a moved showtime
+    /// above all: the reminder goes by it. Disk only, never iCloud — the feed
+    /// can land before another device's hearts do (see `load`), and every
+    /// device reads the same feed.
+    func refresh(from feed: [Show]) {
+        self.feed = feed
+        guard let current = Self.refreshed(shows, from: feed) else { return }
+        shows = current
+        sort()
+        writeToDisk()
+        armReminders()
+    }
+
+    /// `saved` with each show replaced by its row in `feed`, or nil when that
+    /// changes nothing. Shows the feed no longer lists stay as they were.
+    nonisolated static func refreshed(_ saved: [Show], from feed: [Show]) -> [Show]? {
+        let ids = Set(saved.map(\.id))
+        let rows = Dictionary(feed.filter { ids.contains($0.id) }.map { ($0.id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        let current = saved.map { rows[$0.id] ?? $0 }
+        return current == saved ? nil : current
+    }
+
     private func save() {
-        if let data = try? JSONEncoder().encode(shows) {
-            try? data.write(to: fileURL, options: .atomic)
-            CloudSync.pushFile("going.json", data)
-        }
+        if let data = writeToDisk() { CloudSync.pushFile("going.json", data) }
+    }
+
+    @discardableResult
+    private func writeToDisk() -> Data? {
+        guard let data = try? JSONEncoder().encode(shows) else { return nil }
+        try? data.write(to: fileURL, options: .atomic)
+        return data
     }
 
     private func sort() {

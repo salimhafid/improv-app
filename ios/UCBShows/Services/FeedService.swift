@@ -18,16 +18,17 @@ struct FeedService<Payload: Decodable> {
     }
 
     private let feedURL: URL
-    /// An optional second address for the same file that is not behind the
-    /// host's cache. None is configured today (the feeds change twice a day);
-    /// when nil, `fetchRemote(uncached:)` is an ordinary revalidated fetch.
-    private let uncachedURL: URL?
+    /// The same feed in its older form, for when `feedURL` is not published or
+    /// this version can't read it.
+    private let fallbackURL: URL?
+    let cacheName: String
     private let cacheURL: URL
     private let session: URLSession
 
-    init(feed: URL, uncachedFeed: URL? = nil, cacheName: String, session: URLSession = .shared) {
+    init(feed: URL, fallbackFeed: URL? = nil, cacheName: String, session: URLSession = .shared) {
         self.feedURL = feed
-        self.uncachedURL = uncachedFeed
+        self.fallbackURL = fallbackFeed
+        self.cacheName = cacheName
         self.cacheURL = AppSupport.file(cacheName)
         self.session = session
     }
@@ -35,38 +36,35 @@ struct FeedService<Payload: Decodable> {
     /// Fetch fresh data and refresh the on-disk cache. The default protocol
     /// cache policy lets URLSession honor the feed's ETag/max-age — an
     /// unchanged feed costs a ~0-byte 304 revalidation instead of a
-    /// re-download — but inside the CDN's max-age window it also answers
+    /// re-download — but inside the host's max-age window it also answers
     /// straight out of `URLCache`, offline included. Explicit refreshes pass
-    /// `.reloadRevalidatingCacheData` so they always reach the origin.
+    /// `.reloadRevalidatingCacheData` so they always reach the server.
     ///
-    /// `uncached` asks for the copy on the branch right now rather than the
-    /// CDN's (which can be 5 minutes behind a publish and ignores cache
-    /// busters): a class alert names a class published seconds ago. If that
-    /// address is unavailable or refuses (its rate limit), the CDN copy is
-    /// fetched as usual.
+    /// Nil means unchanged: the bytes already on disk came back, and
+    /// `holdsPayload` says the caller has that payload, so there is nothing to
+    /// decode, write or apply. Without it they are always decoded: the file
+    /// may be one this version failed to read.
     func fetchRemote(policy: URLRequest.CachePolicy = .useProtocolCachePolicy,
-                     uncached: Bool = false) async throws -> Payload {
-        if uncached, let uncachedURL {
-            var request = URLRequest(url: uncachedURL)
-            // Revalidates with the ETag: an unchanged file is a 304, which
-            // also doesn't count against the rate limit.
-            request.cachePolicy = .reloadRevalidatingCacheData
-            request.timeoutInterval = 15
-            request.setValue("application/vnd.github.raw", forHTTPHeaderField: "Accept")
-            if let payload = try? await fetch(request) { return payload }
-            try Task.checkCancellation()
+                     holdsPayload: Bool = false) async throws -> Payload? {
+        guard let fallbackURL else { return try await fetch(feedURL, policy, holdsPayload) }
+        do {
+            return try await fetch(feedURL, policy, holdsPayload)
+        } catch FeedError.badResponse(404) {
+        } catch is DecodingError {
         }
-        var request = URLRequest(url: feedURL)
-        request.cachePolicy = policy
-        request.timeoutInterval = 20
-        return try await fetch(request)
+        // Any other failure (offline, a server error) would only fail twice.
+        return try await fetch(fallbackURL, policy, holdsPayload)
     }
 
-    private func fetch(_ request: URLRequest) async throws -> Payload {
+    private func fetch(_ url: URL, _ policy: URLRequest.CachePolicy, _ holdsPayload: Bool) async throws -> Payload? {
+        var request = URLRequest(url: url)
+        request.cachePolicy = policy
+        request.timeoutInterval = 20
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw FeedError.badResponse(http.statusCode)
         }
+        if holdsPayload, let cached = try? Data(contentsOf: cacheURL), cached == data { return nil }
         let payload = try JSONDecoder().decode(Payload.self, from: data)
         try Task.checkCancellation()
         try? data.write(to: cacheURL, options: .atomic)   // best-effort last-good cache
@@ -92,12 +90,19 @@ final class FeedLoader<Payload: Decodable & Sendable> {
     private let service: FeedService<Payload>
     @ObservationIgnored private var checkedDisk = false
     @ObservationIgnored private var hasPayload = false
-    @ObservationIgnored private var lastFetched: Date?
+    @ObservationIgnored private var lastFetched: Date? {
+        didSet { if let fetchedKey { UserDefaults.standard.set(lastFetched, forKey: fetchedKey) } }
+    }
+    private let fetchedKey: String?
     @ObservationIgnored private var inFlight: Freshness?
     @ObservationIgnored private var waiters: [CheckedContinuation<Bool, Never>] = []
 
-    init(_ service: FeedService<Payload>) {
+    /// `remembersFetch` keeps the time of the last successful fetch across
+    /// launches, for a feed checked less often than the app is opened.
+    init(_ service: FeedService<Payload>, remembersFetch: Bool = false) {
         self.service = service
+        fetchedKey = remembersFetch ? "lastFetched/\(service.cacheName)" : nil
+        if let fetchedKey { lastFetched = UserDefaults.standard.object(forKey: fetchedKey) as? Date }
     }
 
     static func isStale(lastFetched: Date?, now: Date, maxAge: TimeInterval) -> Bool {
@@ -106,28 +111,27 @@ final class FeedLoader<Payload: Decodable & Sendable> {
         return age > maxAge || age < 0
     }
 
-    func refreshIfStale(maxAge: TimeInterval, uncached: Bool = false,
-                        apply: @escaping (Payload) -> Void) async {
+    func refreshIfStale(maxAge: TimeInterval, apply: @escaping (Payload) -> Void) async {
         guard !Task.isCancelled else { return }
         // Navigation can cancel one view while another still needs this feed.
         await Task {
-            guard Self.isStale(lastFetched: lastFetched, now: Date(), maxAge: maxAge) else { return }
-            await refresh(force: false, uncached: uncached, apply: apply)
+            // A remembered fetch still leaves the disk copy to be read.
+            guard !checkedDisk || Self.isStale(lastFetched: lastFetched, now: Date(), maxAge: maxAge) else { return }
+            await refresh(force: false, maxAge: maxAge, apply: apply)
         }.value
     }
 
     /// How current a refresh has to be, weakest first: whatever the HTTP
-    /// cache allows, revalidated with the CDN, or read past the CDN.
-    enum Freshness: Int, Comparable {
-        case automatic, revalidated, uncached
+    /// cache allows, or revalidated with the server.
+    private enum Freshness: Int, Comparable {
+        case automatic, revalidated
         static func < (a: Freshness, b: Freshness) -> Bool { a.rawValue < b.rawValue }
     }
 
-    /// `force` is what the caller needs (a pull or an alert must reach the
-    /// server); `uncached` reads past the CDN when a list is already shown.
-    /// An automatic check may ask for that too without needing it.
-    func refresh(force: Bool, uncached: Bool = false, apply: (Payload) -> Void) async {
-        let wanted: Freshness = force ? (uncached ? .uncached : .revalidated) : .automatic
+    /// `force` is for a caller that must reach the server (a pull or an
+    /// alert). With `maxAge`, a saved copy fetched that recently is enough.
+    func refresh(force: Bool, maxAge: TimeInterval? = nil, apply: (Payload) -> Void) async {
+        let wanted: Freshness = force ? .revalidated : .automatic
         // Share equivalent requests. A pull or alert arriving during a weaker
         // check still needs its own, after the first request has finished.
         while let running = inFlight {
@@ -136,7 +140,7 @@ final class FeedLoader<Payload: Decodable & Sendable> {
         }
         guard !Task.isCancelled else { return }
         let policy: URLRequest.CachePolicy = force ? .reloadRevalidatingCacheData : .useProtocolCachePolicy
-        inFlight = force ? .revalidated : .automatic
+        inFlight = wanted
         var finished = false
         defer {
             inFlight = nil
@@ -146,7 +150,7 @@ final class FeedLoader<Payload: Decodable & Sendable> {
         }
         if !checkedDisk {
             let service = self.service
-            let cached = await Task.detached(priority: .utility) { service.cachedPayload() }.value
+            let cached = await Task.detached(priority: .userInitiated) { service.cachedPayload() }.value
             guard !Task.isCancelled else { return }
             checkedDisk = true
             if let cached {
@@ -155,17 +159,20 @@ final class FeedLoader<Payload: Decodable & Sendable> {
                 phase = .loaded
             }
         }
+        if let maxAge, hasPayload, !Self.isStale(lastFetched: lastFetched, now: Date(), maxAge: maxAge) {
+            finished = true
+            return
+        }
         do {
-            // With nothing on screen yet the CDN is the quicker answer; the
-            // slower uncached read is for bringing a shown list up to date.
-            let pastCDN = uncached && hasPayload
-            if pastCDN { inFlight = .uncached }
-            let payload = try await service.fetchRemote(policy: policy, uncached: pastCDN)
-            try Task.checkCancellation()
-            apply(payload)
-            hasPayload = true
+            // No cancellation check once this returns: a new payload is on disk
+            // by then, and skipping `apply` would leave the old one on screen
+            // while every later fetch found the file unchanged.
+            if let payload = try await service.fetchRemote(policy: policy, holdsPayload: hasPayload) {
+                apply(payload)
+                hasPayload = true
+            }
             lastFetched = Date()
-            phase = .loaded
+            if phase != .loaded { phase = .loaded }
         } catch {
             guard !Task.isCancelled, !(error is CancellationError),
                   (error as? URLError)?.code != .cancelled else { return }
@@ -188,7 +195,10 @@ enum FeedHost {
 }
 
 extension FeedService where Payload == ShowsPayload {
-    static var shows: FeedService { FeedService(feed: FeedHost.file("shows.json"), cacheName: "shows.cache.json") }
+    static var shows: FeedService {
+        FeedService(feed: FeedHost.file("shows-v2.json"), fallbackFeed: FeedHost.file("shows.json"),
+                    cacheName: "shows.cache.json")
+    }
 }
 extension FeedService where Payload == ClassesPayload {
     static var classes: FeedService {

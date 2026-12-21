@@ -12,8 +12,8 @@ from datetime import datetime, timedelta
 
 from bs4 import BeautifulSoup
 
-from common import (block_text, clean, fetch_json, local_today, make_class, make_show, safe_url,
-                    strip_html)
+from common import (block_text, clean, fetch_json, local_today, make_class, make_show, no_surrogates,
+                    safe_url, strip_html)
 
 API = "https://www.crowdwork.com/api/v2/%s/%s?cache=1"
 
@@ -349,7 +349,7 @@ def _class_description(it: dict, title: str) -> str:
         return strip_html(it.get("description_short"))
     lines: list[str] = []
     in_bio = False
-    for line in block_text(BeautifulSoup(body, "lxml")).split("\n"):
+    for line in block_text(BeautifulSoup(no_surrogates(body), "lxml")).split("\n"):
         line = clean(line)
         if _BIO_HEAD_RE.match(line):
             in_bio = True

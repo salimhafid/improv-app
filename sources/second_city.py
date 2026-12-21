@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -25,8 +26,10 @@ from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
-from common import (block_text, clean, fetch_html, fetch_json, local_today, make_class, make_show,
-                    safe_url, strip_html)
+from common import (NotFound, block_text, clean, fetch_html, fetch_json, local_today, make_class, make_show,
+                    no_surrogates, safe_url, strip_html)
+
+log = logging.getLogger("ucb.second_city")
 
 BASE = "https://www.secondcity.com"
 INDEX = f"{BASE}/shows/chicago"
@@ -131,6 +134,7 @@ def _parse_show_page(path: str, today: date) -> list[dict]:
     html = fetch_html(url)
     m = _NEXT_DATA.search(html)
     if not m:
+        log.warning("second_city: no __NEXT_DATA__ on %s", path)
         return []
     data = json.loads(m.group(1))
 
@@ -145,6 +149,7 @@ def _parse_show_page(path: str, today: date) -> list[dict]:
             if blob:
                 break
     if not blob:
+        log.info("second_city: no ticket data on %s", path)
         return []
 
     title = clean(blob.get("name") or "")
@@ -314,7 +319,7 @@ def _class_description(html, instructor: str = "") -> str:
     a later paragraph opening "<Name> is …"."""
     if not isinstance(html, str) or not html.strip():
         return ""
-    paragraphs = [p for p in block_text(BeautifulSoup(html, "lxml")).split("\n\n") if p.strip()]
+    paragraphs = [p for p in block_text(BeautifulSoup(no_surrogates(html), "lxml")).split("\n\n") if p.strip()]
     bio = (re.compile(r"(?:\S+ ){0,3}%s(?: \([^)]*\))? is\b" % re.escape(instructor))
            if instructor else None)
     keep: list[str] = []
@@ -414,7 +419,14 @@ def fetch(today: date | None = None) -> list[dict]:
     def safe(path):
         try:
             return _parse_show_page(path, today)
-        except Exception:  # noqa: BLE001 - one bad page must not break the source
+        except NotFound:
+            return []
+        except RuntimeError:
+            # A page that could not be read would drop its whole run from the
+            # feed as a fresh result; raise so the last-good shows carry.
+            raise
+        except Exception as e:  # noqa: BLE001 - one malformed page must not break the source
+            log.warning("second_city: could not parse %s: %r", path, e)
             return []
     with ThreadPoolExecutor(max_workers=_WORKERS) as ex:
         for result in ex.map(safe, paths):

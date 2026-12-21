@@ -12,7 +12,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
 
 import publish_static
+import shows_v2
 import storage
+from common import make_show
 
 
 def _row(sid, count, ok=True, stale=False):
@@ -68,7 +70,7 @@ class PublishTests(PublishHarness):
     def test_happy_path_writes_all_three_and_exits_zero(self):
         code, _ = self.run_main()
         self.assertEqual(code, 0)
-        for name in (storage.SHOWS_BLOB, storage.CLASSES_BLOB, storage.TALENT_BLOB):
+        for name in (storage.SHOWS_BLOB, storage.SHOWS_V2_BLOB, storage.CLASSES_BLOB, storage.TALENT_BLOB):
             self.assertIsNotNone(self.stored(name))
 
     def test_failed_save_exits_nonzero(self):
@@ -79,6 +81,7 @@ class PublishTests(PublishHarness):
         self.assertEqual(code, 1)
         self.assertIn("could not write shows", err)
         self.assertIsNone(self.stored(storage.SHOWS_BLOB))
+        self.assertIsNone(self.stored(storage.SHOWS_V2_BLOB))     # never ahead of shows.json
         self.assertIsNotNone(self.stored(storage.CLASSES_BLOB))   # the others still publish
 
     def test_unset_store_dir_exits_nonzero(self):
@@ -112,13 +115,20 @@ class PublishTests(PublishHarness):
         with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
             code, err = self.run_main()
             self.assertEqual(code, 0)
-            self.assertEqual(err.count("::warning::"), 3)
+            self.assertEqual(err.count("::warning::"), 4)
+            self.assertIn("shows/empty published 0 listings", err)
             self.assertIn("shows/a could not refresh. Last successful scrape: 2026-08-31", err)
             self.assertIn("talent/ny could not refresh", err)
             code, err = self.run_main(["--classes-only"])
             self.assertEqual(code, 0)
             self.assertEqual(err.count("::warning::"), 1)
             self.assertIn("classes/x could not refresh", err)
+
+    def test_a_source_that_is_often_empty_does_not_warn(self):
+        self.shows["sources"] += [_row("wgis_ny", 0), _row("brooklyn_cc", 0)]
+        _, err = self.run_main()
+        self.assertNotIn("wgis_ny", err)
+        self.assertIn("shows/brooklyn_cc published 0 listings", err)
 
     def test_empty_classes_or_talent_keeps_previous_file_without_failing(self):
         storage.save_classes(self.classes)
@@ -239,6 +249,44 @@ class StorageSaveTests(PublishHarness):
         self.assertFalse(storage.save_payload(bad))
         self.assertEqual(sorted(os.listdir(self.tmp.name)), [storage.SHOWS_BLOB])
         self.assertEqual(self.stored(storage.SHOWS_BLOB)["count"], 1)
+
+    def test_half_an_emoji_cannot_block_a_feed(self):
+        self.shows["shows"] = [{"title": "cut \ud83d", "image": "https://x.test/\ud83d"}, {"title": "\U0001f383"}]
+        self.assertTrue(storage.save_payload(self.shows))
+        self.assertEqual([s["title"] for s in self.stored(storage.SHOWS_BLOB)["shows"]], ["cut ?", "\U0001f383"])
+
+
+def _expand(v2):
+    """shows-v2.json back into full rows, the way a reader does it."""
+    return [{**v2["productions"][s["p"]], **{k: v for k, v in s.items() if k != "p"}} for s in v2["shows"]]
+
+
+class ShowsV2Tests(unittest.TestCase):
+    @staticmethod
+    def _with_defaults(row):
+        return {**make_show(cast_members=[]), **{k: v for k, v in row.items() if k not in shows_v2._INTERNAL_FIELDS}}
+
+    def _round_trip(self, rows):
+        v2 = json.loads(json.dumps(shows_v2.build(_payload("shows", rows, [_row("a", len(rows))]))))
+        self.assertEqual([self._with_defaults(r) for r in _expand(v2)], [self._with_defaults(r) for r in rows])
+        return v2
+
+    def test_performances_share_a_production_and_expand_exactly(self):
+        weekly = dict(title="Weekly", url="https://x.test/w", description="Copy", venues=["Main"], source="a")
+        rows = [make_show(**weekly, start="2026-07-25T20:00:00", slug="w/1", has_time=True, detail_done=True, detail_v=1),
+                make_show(title="Other", start="2026-07-26", end="2026-07-28", post_id=7, date_raw="July 26"),
+                make_show(**weekly, start="2026-08-01T20:00:00", slug="w/2", has_time=True),
+                make_show(**weekly, start="2026-08-08T20:00:00", slug="w/3", has_time=True, is_free=True)]
+        v2 = self._round_trip(rows)
+        self.assertEqual((v2["version"], v2["count"]), (2, 4))
+        self.assertEqual([s["p"] for s in v2["shows"]], [0, 1, 0, 2], "the free night differs, so it stands alone")
+        self.assertEqual(v2["shows"][0], {"p": 0, "slug": "w/1", "start": "2026-07-25T20:00:00", "has_time": True})
+        self.assertEqual(v2["productions"][0], weekly)
+
+    def test_the_committed_feed_expands_exactly(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "docs", "shows.json"), encoding="utf-8") as f:
+            rows = json.load(f)["shows"]
+        self.assertLess(len(self._round_trip(rows)["productions"]), len(rows))
 
 
 if __name__ == "__main__":

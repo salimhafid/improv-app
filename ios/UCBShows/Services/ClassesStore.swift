@@ -46,54 +46,41 @@ struct ClassAlertTarget: Equatable {
     /// "ucb_ny/43407"). Exactly one = a per-class alert; several = a
     /// flood-summary alert; none = unknown.
     var classIDs: [String]
-    /// The alert's first body line, for the "just posted" banner while the
-    /// class hasn't reached the feed yet.
-    var titleHint: String?
     /// True from the tap until the alert's record has been fetched. Without
     /// it the view could not tell "ids not known yet" from "an alert naming no
     /// class", and would consume the tap before the record arrived.
     var isProvisional: Bool
-    /// When the alert was sent: its record's CloudKit `creationDate` (system
-    /// metadata, not a record field). Nil until resolved, or if unknown.
-    var alertedAt: Date?
     /// The class's listing page on the school's website (the record's `url`),
     /// opened in the in-app browser when the class hasn't reached the feed.
     /// Nil for flood summaries and records written before the field existed.
     var url: URL?
 
     init(id: UUID = UUID(), school: String?, classIDs: [String] = [],
-         titleHint: String? = nil, isProvisional: Bool = false, alertedAt: Date? = nil,
-         url: URL? = nil) {
+         isProvisional: Bool = false, url: URL? = nil) {
         self.id = id
         self.school = school
         self.classIDs = classIDs
-        self.titleHint = titleHint
         self.isProvisional = isProvisional
-        self.alertedAt = alertedAt
         self.url = url
     }
 
+    /// Where the schools list their classes, subdomains included.
+    private static let listingHosts = [
+        "ucbcomedy.com", "magnettheater.com", "crowdwork.com", "secondcity.com",
+        "wgimprovschool.com", "brooklyncc.com",
+    ]
+
     /// The record's `url` field as something the in-app browser can open:
-    /// trimmed, http/https with a host. Anything else (missing, empty, another
-    /// scheme, not a URL) is nil.
+    /// trimmed, http/https on one of `listingHosts`, since a tap opens it
+    /// unasked. Anything else (missing, empty, another scheme or site, not a
+    /// URL) is nil.
     static func listingURL(_ field: String?) -> URL? {
         guard let text = field?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
               let url = URL(string: text), let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty else { return nil }
+              let host = url.host?.lowercased(),
+              listingHosts.contains(where: { host == $0 || host.hasSuffix(".\($0)") }) else { return nil }
         return url
-    }
-
-    /// Whether the alert went out within `window` of `now` — i.e. whether its
-    /// class missing from the feed can still mean "not published yet". The
-    /// feed lists upcoming classes only and alert records are never deleted,
-    /// so an old alert tapped from Notification Center usually names a class
-    /// that has started and left the feed for good. An unknown send time
-    /// can't back a "few minutes" promise, so it is not recent; a send time
-    /// slightly ahead of `now` (device clock behind the server's) is.
-    func isRecent(now: Date, within window: TimeInterval) -> Bool {
-        guard let alertedAt else { return false }
-        return now.timeIntervalSince(alertedAt) <= window
     }
 
     /// The school a class-alert subscription id names: "alert/v3/<school>/
@@ -119,25 +106,18 @@ struct ClassAlertTarget: Equatable {
     /// missing, or the fetch failed). Keeps the tap's `id`; the record's
     /// school wins over the one inferred from the subscription id;
     /// `classIDs` is the record's comma-separated list, trimmed, empty
-    /// entries dropped; the hint is the body's first line; `url` is the
-    /// record's listing link (see `listingURL`); `alertedAt` is the record's
-    /// creation date.
+    /// entries dropped; `url` is the record's listing link (see `listingURL`).
     func resolved(school recordSchool: String?, classIDs field: String?,
-                  pushBody: String?, url urlField: String? = nil,
-                  alertedAt: Date? = nil) -> ClassAlertTarget {
+                  url urlField: String? = nil) -> ClassAlertTarget {
         let trimmedSchool = recordSchool?.trimmingCharacters(in: .whitespacesAndNewlines)
         let ids = (field ?? "").split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        let firstLine = pushBody?.split(whereSeparator: \.isNewline).first
-            .map { $0.trimmingCharacters(in: .whitespaces) }
         return ClassAlertTarget(
             id: id,
             school: trimmedSchool.flatMap { $0.isEmpty ? nil : $0 } ?? school,
             classIDs: ids,
-            titleHint: firstLine.flatMap { $0.isEmpty ? nil : $0 },
             isProvisional: false,
-            alertedAt: alertedAt,
             url: Self.listingURL(urlField))
     }
 }
@@ -184,21 +164,46 @@ final class ClassesStore {
         self.loader = FeedLoader(service)
     }
 
-    /// Check on launch, foreground, and while the app is open. Read past the
-    /// CDN: a class alert may have arrived while the app was closed, and its
-    /// class has to be in the list when the app opens.
-    func refreshIfStale(maxAge: TimeInterval = 300) async {
-        await loader.refreshIfStale(maxAge: maxAge, uncached: true, apply: apply)
+    /// Check on launch, foreground, and while the app is open. The feed is
+    /// published twice a day, so most checks find nothing new.
+    func refreshIfStale(maxAge: TimeInterval = 1800) async {
+        await loader.refreshIfStale(maxAge: maxAge, apply: apply)
     }
 
     /// A user action or class alert revalidates even a recently checked feed.
-    /// `uncached` (class alerts) reads past the CDN, whose copy can be five
-    /// minutes behind the publish that followed the alert.
-    func refresh(force: Bool = true, uncached: Bool = false) async {
-        await loader.refresh(force: force, uncached: uncached, apply: apply)
+    func refresh(force: Bool = true) async {
+        await loader.refresh(force: force, apply: apply)
     }
 
     // MARK: Class alerts
+
+    @ObservationIgnored private var publishFollow: Task<Void, Never>?
+    /// Injectable so the offline logic harness needn't wait minutes.
+    @ObservationIgnored var sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    /// Bring an alerted class into the list without a pull. Alerts go out once
+    /// the feed naming the class is live, but an edge server can hold the older
+    /// copy a little longer, so look again after a pause. `delays` are
+    /// successive waits. Stops early once `target`'s class is listed or, with
+    /// no target, once a newer publish has arrived. Several alerts can come
+    /// from one run: a new call replaces the one in progress.
+    @discardableResult
+    func followPublish(until target: ClassAlertTarget? = nil,
+                       delays: [Duration] = [.zero, .seconds(120)]) -> Task<Void, Never> {
+        publishFollow?.cancel()
+        let shown = lastUpdated
+        let follow = Task {
+            for delay in delays {
+                do { try await sleep(delay) } catch { return }
+                await refresh()
+                if Task.isCancelled { return }
+                if let target { if item(for: target) != nil { return } }
+                else if lastUpdated != shown { return }
+            }
+        }
+        publishFollow = follow
+        return follow
+    }
 
     /// The class a tapped alert names, when it names exactly ONE that is in
     /// the feed. A flood-summary alert (several ids) or an unknown one (none)
@@ -207,13 +212,29 @@ final class ClassesStore {
     /// so a bare id with a known school also tries "<school>/<id>".
     func item(for target: ClassAlertTarget) -> ClassItem? {
         guard target.classIDs.count == 1, let id = target.classIDs.first else { return nil }
+        return item(id: id, school: target.school)
+    }
+
+    /// The classes a tapped alert is about, wherever its school is — the
+    /// theater selection doesn't come into it. The ones it names that are in
+    /// the feed, else all of its school's; empty when there are neither. The
+    /// record's id list is length-capped, so this can be fewer than the alert
+    /// announced.
+    func classes(for target: ClassAlertTarget) -> [ClassItem] {
+        var seen = Set<String>()
+        let named = target.classIDs.compactMap { item(id: $0, school: target.school) }
+            .filter { seen.insert($0.id).inserted }
+        return Self.dateSorted(named.isEmpty ? allClasses.filter { $0.source == target.school } : named)
+    }
+
+    private func item(id: String, school: String?) -> ClassItem? {
         if let hit = allClasses.first(where: { $0.rawID == id }) { return hit }
         var qualifiedID = id
-        if !id.contains("/"), let school = target.school, !school.isEmpty {
+        if !id.contains("/"), let school, !school.isEmpty {
             qualifiedID = "\(school)/\(id)"
             if let hit = allClasses.first(where: { $0.rawID == qualifiedID }) { return hit }
         }
-        if let school = target.school, !SourceCatalog.isUCB(school) { return nil }
+        if let school, !SourceCatalog.isUCB(school) { return nil }
         return relocatedUCBClass(qualifiedID)
     }
 
@@ -243,9 +264,9 @@ final class ClassesStore {
     /// cache to load from).
     func apply(_ payload: ClassesPayload) {
         let generated = payload.generatedAt.flatMap(DateUtils.parseTimestamp)
-        // The CDN can answer with an older publish than the one an alert's
-        // uncached read already showed; taking it would make the new class
-        // vanish again until the CDN caught up.
+        // An edge server can answer with an older publish than the one already
+        // shown; taking it would make a new class vanish again until that
+        // server caught up.
         if let generated, let lastUpdated, generated < lastUpdated { return }
         allClasses = payload.classes
         lastUpdated = generated

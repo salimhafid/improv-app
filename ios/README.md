@@ -129,8 +129,10 @@ runs too (see CONTEXT.md, "Class Alerts in-app purchase (1.8)").
   calendar choice, the I'm-Going list and the ticket wallet are mirrored
   through iCloud key-value storage, so they follow you across your devices
   and reinstalls.
-- **Feed refresh** — Shows, Classes, and Talent check the published feeds on
-  launch, when returning to the app, and every five minutes while it is open.
+- **Feed refresh** — On launch, when returning to the app, and every five
+  minutes while it is open, the app checks how old its feeds are. Shows and
+  Classes are fetched again after 30 minutes and Talent after a day, or at the
+  next check if the last fetch failed; unchanged data is not reprocessed.
   Returning to a tab or the talent directory also retries a stale or failed
   load. Pull to refresh or tap a class alert to revalidate immediately. A
   class alert received while the app is open also refreshes the class list.

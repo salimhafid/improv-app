@@ -95,6 +95,8 @@ import Foundation
         await clear.waitForEntry()
         precondition(store.phase == .signedOut && store.isSigningOut && !store.isConfirmed &&
                      Keychain.marker == nil && store.name.isEmpty && events == [first, .signedOut])
+        precondition(defaults.bool(forKey: UCBAccountStore.walletSignedOut),
+                     "an explicit sign-out stops this device adopting the iCloud wallet")
         let blockedLogin = await store.completeSignIn()
         precondition(blockedLogin == .unknown && Keychain.marker == nil)
         read.resume(with: first)
@@ -160,6 +162,24 @@ import Foundation
         let unlockedRead = await locked.restoreOnLaunch()
         precondition(unlockedRead == second && locked.isConfirmed,
                      "foreground should restore once protected device data is available")
+        defaults.removeObject(forKey: UCBAccountStore.walletSignedOut)
+        locked.session.snapshot = { .signedOut }
+        let expired = await locked.refresh()
+        precondition(expired == .signedOut && !defaults.bool(forKey: UCBAccountStore.walletSignedOut),
+                     "an expired session still lets iCloud restore the wallet")
+
+        // The Keychain outlives the app; the files it wrote do not.
+        for file in ["shows.cache.json", "going.json", "tickets.json"] {
+            Keychain.marker = "1"
+            UCBAccountStore.forgetOrphanedMarker { $0 == file }
+            precondition(Keychain.marker == "1", "an installed copy keeps its marker")
+        }
+        UCBAccountStore.forgetOrphanedMarker { _ in false }
+        precondition(Keychain.marker == nil, "a fresh install starts without the old marker")
+        let reinstalled = UCBAccountStore(defaults: defaults)
+        reinstalled.onRefresh = { _ in preconditionFailure("a reinstall must leave the restored wallet alone") }
+        let reinstall = await reinstalled.restoreOnLaunch()
+        precondition(reinstall == .unknown && reinstalled.phase == .signedOut && reinstalled.session.reads == 0)
         print("UCB account restoration, interrupted logout and stale-result tests passed")
     }
 }
