@@ -94,7 +94,7 @@ class TalentSweepTests(TalentHarness):
         self.assertEqual(payload["count"], 8)
 
     def test_fresh_profile_replaces_old_bio_even_after_a_group_was_carried(self):
-        old = (NOW - timedelta(days=2)).isoformat()
+        old = (NOW - timedelta(days=31)).isoformat()
         storage.save_talent(_previous([_person("shared", "ny", "la", bio="Old bio")],
                                       {"ny": NOW.isoformat(), "la": old,
                                        "teachers": NOW.isoformat(), "dcm": NOW.isoformat()}))
@@ -105,7 +105,7 @@ class TalentSweepTests(TalentHarness):
         self.bio.assert_not_called()
 
     def test_only_due_groups_are_fetched(self):
-        stale = (NOW - timedelta(hours=25)).isoformat()
+        stale = (NOW - timedelta(days=31)).isoformat()
         fresh = (NOW - timedelta(hours=2)).isoformat()
         storage.save_talent(_previous(
             [_person("ny1", "ny"), _person("la1", "la"), _person("t1", "teachers"),
@@ -124,8 +124,17 @@ class TalentSweepTests(TalentHarness):
         self.assertEqual(slugs["la1"], ["la"])
         self.assertEqual(sorted(slugs), ["dcm1", "la1", "ny1", "ny2", "t1"])
 
+    def test_a_roster_refreshed_this_month_is_not_fetched_again(self):
+        recent = (NOW - timedelta(days=20)).isoformat()
+        storage.save_talent(_previous([_person("ny1", "ny")],
+                                      {"ny": recent, "la": recent, "teachers": recent, "dcm": recent}))
+        payload = self.run_at()
+        self.fetch_group.assert_not_called()
+        self.assertTrue(all(row["scraped_at"] == recent and not row["stale"]
+                            for row in self.rows(payload).values()))
+
     def test_grace_window_lets_an_early_tick_count(self):
-        just_short = (NOW - timedelta(hours=23, minutes=45)).isoformat()
+        just_short = (NOW - timedelta(days=29, hours=23, minutes=45)).isoformat()
         storage.save_talent(_previous([_person("ny1", "ny")],
                                       {"ny": just_short, "la": just_short,
                                        "teachers": just_short, "dcm": just_short}))
@@ -159,7 +168,7 @@ class TalentSweepTests(TalentHarness):
         self.assertEqual(self.rows(payload)["ny"]["scraped_at"], NOW.isoformat())
 
     def test_legacy_payload_without_row_stamps_uses_roster_clock(self):
-        old = (NOW - timedelta(hours=30)).isoformat()
+        old = (NOW - timedelta(days=31)).isoformat()
         storage.save_talent({"generated_at": old, "roster_scraped_at": old, "count": 1,
                              "sources": [{"id": "ny", "count": 1, "ok": True, "error": None}],
                              "people": [_person("ny1", "ny")]})
@@ -170,7 +179,7 @@ class TalentSweepTests(TalentHarness):
 
 class TalentFailureTests(TalentHarness):
     def test_failed_group_carries_stale_and_stays_due(self):
-        stale = (NOW - timedelta(hours=25)).isoformat()
+        stale = (NOW - timedelta(days=31)).isoformat()
         storage.save_talent(_previous(
             [_person("ny1", "ny"), _person("la1", "la"), _person("t1", "teachers"),
              _person("dcm1", "dcm")],
@@ -194,7 +203,7 @@ class TalentFailureTests(TalentHarness):
         self.fetch_group.assert_called_once_with("ny")
 
     def test_outright_failure_backs_off_six_hours(self):
-        stale = (NOW - timedelta(hours=25)).isoformat()
+        stale = (NOW - timedelta(days=31)).isoformat()
         storage.save_talent(_previous(
             [_person("ny1", "ny"), _person("dcm1", "dcm")],
             {"ny": stale, "la": stale, "teachers": stale, "dcm": stale}))
@@ -231,7 +240,7 @@ class TalentFailureTests(TalentHarness):
         self.assertFalse(talent._backing_off(payload, NOW + timedelta(hours=6)))
 
     def test_shrunken_page_is_treated_as_failed(self):
-        stale = (NOW - timedelta(hours=25)).isoformat()
+        stale = (NOW - timedelta(days=31)).isoformat()
         prev = [_person(f"ny{i}", "ny") for i in range(10)]
         storage.save_talent(_previous(prev, {"ny": stale, "la": stale,
                                              "teachers": stale, "dcm": stale}))

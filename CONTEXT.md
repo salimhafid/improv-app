@@ -136,7 +136,7 @@ talent.py):
   show source 24h (`scraper.py`); UCB and WGIS class availability refreshes hourly and other class sources daily (`classes.py`),
   except that a source at which the class watcher has detected new classes
   since its last scrape is forced due (see "Feed refresh after a detection");
-  each talent group daily (`talent.py`). All with a 30-minute early-tick
+  each talent group monthly since 2026-12-21 (`talent.py`). All with a 30-minute early-tick
   grace. Sources not due carry last-good data from the previous payload;
   failures carry stale data (flagged `stale: true`) instead of wiping a
   source. Both show and class aggregators run on `aggregation.run_sources()`

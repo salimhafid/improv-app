@@ -30,9 +30,11 @@ from sources.ucb_talent import GROUP_TERMS, bio, fetch_group
 
 log = logging.getLogger("ucb.talent")
 
-# Each category is scraped daily, with the same early-tick grace as the
-# shows and classes. Other runs reuse the roster and fill any missing bios.
-_ROSTER_INTERVAL = 24 * 3600
+# Each category is scraped once a month (the owner's choice, 2026-12-21: a
+# roster changes slowly, and it is ~20 requests to ucbcomedy.com), with the
+# same early-tick grace as the shows and classes. Other runs reuse the roster
+# and fill any missing bios.
+_ROSTER_INTERVAL = 30 * 24 * 3600
 _ROSTER_GRACE = 30 * 60
 # When a sweep fails outright (every group it tried errored — the host is
 # blocking us), wait this long before trying again instead of re-running the
