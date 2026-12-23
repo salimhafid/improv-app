@@ -2,19 +2,19 @@
  "_pending_alerts": [
   {
    "categories": [
-    "improv_core",
-    "instructor:tej khanna",
-    "instructor:tej",
-    "instructor:khanna"
+    "all",
+    "instructor:sarah claspell",
+    "instructor:sarah",
+    "instructor:claspell"
    ],
-   "category": "improv_core",
-   "classIDs": "brooklyn_cc/20556",
+   "category": "all",
+   "classIDs": "wgis_la/1975",
    "count": 1,
-   "pushBody": "Improv Level 3: Advanced Scene\u2026\nTej Khanna\nImprov",
-   "pushTitle": "New class at Brooklyn Comedy Collective",
-   "recordName": "alert-3dea829b56e327290fa967b9b2012f83",
-   "school": "brooklyn_cc",
-   "url": "https://www.crowdwork.com/e/improv-level-3-advanced-scene-dynamics-w-tej-khanna-jan-feb-27-sunday-6-30-9-30pm"
+   "pushBody": "Game Drill\nSarah Claspell",
+   "pushTitle": "New class at WGIS Los Angeles",
+   "recordName": "alert-953d468e62203c9d9390089c505f1d97",
+   "school": "wgis_la",
+   "url": "https://www.wgimprovschool.com/workshop/view/1975"
   }
  ],
  "annoyance": {
@@ -63,7 +63,7 @@
    "annoyance/variety-alternative-comedy-saturdays-with-danny-wightkin-t127",
    "annoyance/workshop-drop-in-improv-classes"
   ],
-  "updated": "2026-12-22T21:29:40.961063+00:00"
+  "updated": "2026-12-23T11:30:49.954492+00:00"
  },
  "brooklyn_cc": {
   "ids": [
@@ -124,7 +124,7 @@
    "brooklyn_cc/20556"
   ],
   "new_at": "2026-12-22T21:29:40.961063+00:00",
-  "updated": "2026-12-22T21:29:40.961063+00:00"
+  "updated": "2026-12-23T11:30:49.954492+00:00"
  },
  "io_chicago": {
   "ids": [
@@ -187,14 +187,14 @@
    "io_chicago/winter-one-week-intensive-2027",
    "io_chicago/workshop-playing-with-your-body-with-mike-geraghty"
   ],
-  "updated": "2026-12-22T21:29:40.961063+00:00"
+  "updated": "2026-12-23T11:30:49.954492+00:00"
  },
  "logan_square": {
   "ids": [
    "logan_square/lsi-level-1-winter-intensive-2027",
    "logan_square/smallprov-workshop-with-kennedy-baldwin"
   ],
-  "updated": "2026-12-22T21:29:40.961063+00:00"
+  "updated": "2026-12-23T11:30:49.954492+00:00"
  },
  "magnet": {
   "ids": [
@@ -251,7 +251,7 @@
    "magnet/12106",
    "magnet/12109"
   ],
-  "updated": "2026-12-22T21:29:40.961063+00:00"
+  "updated": "2026-12-23T11:30:49.954492+00:00"
  },
  "second_city": {
   "gone": {
@@ -389,7 +389,7 @@
    "second_city/47024"
   ],
   "new_at": "2026-12-21T21:18:29.116839+00:00",
-  "updated": "2026-12-22T21:29:40.961063+00:00"
+  "updated": "2026-12-23T11:30:49.954492+00:00"
  },
  "ucb_la": {
   "ids": [
@@ -476,7 +476,7 @@
    "section-writing-for-animated-television-atv-016",
    "section-writing-for-animated-television-atv-017"
   ],
-  "updated": "2026-12-22T21:29:29.935903+00:00"
+  "updated": "2026-12-23T11:30:39.153563+00:00"
  },
  "ucb_ny": {
   "ids": [
@@ -569,7 +569,7 @@
    "section-tell-more-stories-you-love-to-tell-mstory-001",
    "section-write-to-shoot-writing-the-short-film-script-youll-actually-make-wts-4"
   ],
-  "updated": "2026-12-22T21:29:29.935903+00:00"
+  "updated": "2026-12-23T11:30:39.153563+00:00"
  },
  "ucb_online": {
   "ids": [
@@ -594,7 +594,7 @@
    "section-online-sketch-101-os101-120",
    "section-online-sketch-201-os201-036"
   ],
-  "updated": "2026-12-22T21:29:29.935903+00:00"
+  "updated": "2026-12-23T11:30:39.153563+00:00"
  },
  "wgis_la": {
   "ids": [
@@ -624,14 +624,16 @@
    "wgis_la/1947",
    "wgis_la/1957",
    "wgis_la/1958",
-   "wgis_la/1965"
+   "wgis_la/1965",
+   "wgis_la/1975"
   ],
-  "updated": "2026-12-22T21:29:40.961063+00:00"
+  "new_at": "2026-12-23T11:30:49.954492+00:00",
+  "updated": "2026-12-23T11:30:49.954492+00:00"
  },
  "wgis_ny": {
   "ids": [
    "wgis_ny/1925"
   ],
-  "updated": "2026-12-22T21:29:40.961063+00:00"
+  "updated": "2026-12-23T11:30:49.954492+00:00"
  }
 }
