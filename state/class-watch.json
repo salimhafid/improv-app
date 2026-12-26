@@ -1,4 +1,25 @@
 {
+ "_pending_alerts": [
+  {
+   "categories": [
+    "all",
+    "instructor:rachel van nes",
+    "instructor:rachel van",
+    "instructor:van nes",
+    "instructor:rachel",
+    "instructor:van",
+    "instructor:nes"
+   ],
+   "category": "all",
+   "classIDs": "wgis_la/1959",
+   "count": 1,
+   "pushBody": "Saturday Drop In - 1/23\nRachel Van Nes",
+   "pushTitle": "New class at WGIS Los Angeles",
+   "recordName": "alert-00b414a345c1577d2e817e1a217e2ee4",
+   "school": "wgis_la",
+   "url": "https://www.wgimprovschool.com/workshop/view/1959"
+  }
+ ],
  "annoyance": {
   "ids": [
    "annoyance/ap1-mondays-with-jillian-mueller-t127",
@@ -45,7 +66,7 @@
    "annoyance/variety-alternative-comedy-saturdays-with-danny-wightkin-t127",
    "annoyance/workshop-drop-in-improv-classes"
   ],
-  "updated": "2026-12-26T10:59:56.636622+00:00"
+  "updated": "2026-12-26T20:09:22.960602+00:00"
  },
  "brooklyn_cc": {
   "ids": [
@@ -106,7 +127,7 @@
    "brooklyn_cc/20556"
   ],
   "new_at": "2026-12-22T21:29:40.961063+00:00",
-  "updated": "2026-12-26T10:59:56.636622+00:00"
+  "updated": "2026-12-26T20:09:22.960602+00:00"
  },
  "io_chicago": {
   "ids": [
@@ -169,14 +190,14 @@
    "io_chicago/winter-one-week-intensive-2027",
    "io_chicago/workshop-playing-with-your-body-with-mike-geraghty"
   ],
-  "updated": "2026-12-26T10:59:56.636622+00:00"
+  "updated": "2026-12-26T20:09:22.960602+00:00"
  },
  "logan_square": {
   "ids": [
    "logan_square/lsi-level-1-winter-intensive-2027",
    "logan_square/smallprov-workshop-with-kennedy-baldwin"
   ],
-  "updated": "2026-12-26T10:59:56.636622+00:00"
+  "updated": "2026-12-26T20:09:22.960602+00:00"
  },
  "magnet": {
   "gone": {
@@ -235,7 +256,7 @@
    "magnet/12106",
    "magnet/12109"
   ],
-  "updated": "2026-12-26T10:59:56.636622+00:00"
+  "updated": "2026-12-26T20:09:22.960602+00:00"
  },
  "second_city": {
   "gone": {
@@ -373,7 +394,7 @@
    "second_city/47024"
   ],
   "new_at": "2026-12-21T21:18:29.116839+00:00",
-  "updated": "2026-12-26T10:59:56.636622+00:00"
+  "updated": "2026-12-26T20:09:22.960602+00:00"
  },
  "ucb_la": {
   "ids": [
@@ -460,7 +481,7 @@
    "section-writing-for-animated-television-atv-016",
    "section-writing-for-animated-television-atv-017"
   ],
-  "updated": "2026-12-26T10:59:49.096661+00:00"
+  "updated": "2026-12-26T20:09:10.460105+00:00"
  },
  "ucb_ny": {
   "ids": [
@@ -553,7 +574,7 @@
    "section-tell-more-stories-you-love-to-tell-mstory-001",
    "section-write-to-shoot-writing-the-short-film-script-youll-actually-make-wts-4"
   ],
-  "updated": "2026-12-26T10:59:49.096661+00:00"
+  "updated": "2026-12-26T20:09:10.460105+00:00"
  },
  "ucb_online": {
   "ids": [
@@ -578,7 +599,7 @@
    "section-online-sketch-101-os101-120",
    "section-online-sketch-201-os201-036"
   ],
-  "updated": "2026-12-26T10:59:49.096661+00:00"
+  "updated": "2026-12-26T20:09:10.460105+00:00"
  },
  "wgis_la": {
   "ids": [
@@ -608,16 +629,17 @@
    "wgis_la/1947",
    "wgis_la/1957",
    "wgis_la/1958",
+   "wgis_la/1959",
    "wgis_la/1965",
    "wgis_la/1975"
   ],
-  "new_at": "2026-12-23T11:30:49.954492+00:00",
-  "updated": "2026-12-26T10:59:56.636622+00:00"
+  "new_at": "2026-12-26T20:09:22.960602+00:00",
+  "updated": "2026-12-26T20:09:22.960602+00:00"
  },
  "wgis_ny": {
   "ids": [
    "wgis_ny/1925"
   ],
-  "updated": "2026-12-26T10:59:56.636622+00:00"
+  "updated": "2026-12-26T20:09:22.960602+00:00"
  }
 }
