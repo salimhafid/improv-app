@@ -1,12 +1,114 @@
 {
+ "_pending_alerts": [
+  {
+   "categories": [
+    "all",
+    "instructor:shannon o neill",
+    "instructor:shannon o",
+    "instructor:o neill",
+    "instructor:shannon",
+    "instructor:o",
+    "instructor:neill"
+   ],
+   "category": "all",
+   "classIDs": "wgis_ny/1976",
+   "count": 1,
+   "pushBody": "Personal Notes\nShannon O'Neill",
+   "pushTitle": "New class at WGIS New York",
+   "recordName": "alert-5f980568286c26789e616fd591894f0b",
+   "school": "wgis_ny",
+   "url": "https://www.wgimprovschool.com/workshop/view/1976"
+  },
+  {
+   "categories": [
+    "all"
+   ],
+   "category": "all",
+   "classIDs": "annoyance/ap2-mondays-with-tbd-t127-3c37dd43-cc64-4167-bcb0-6ec8a61518f2",
+   "count": 1,
+   "pushBody": "AP2 - Mondays with TBD T127\nAP2",
+   "pushTitle": "New class at The Annoyance",
+   "recordName": "alert-544debaed73143a067a0b58a02d6da45",
+   "school": "annoyance",
+   "url": "https://www.crowdwork.com/e/ap2-mondays-with-tbd-t127-3c37dd43-cc64-4167-bcb0-6ec8a61518f2"
+  },
+  {
+   "categories": [
+    "all"
+   ],
+   "category": "all",
+   "classIDs": "second_city/46991",
+   "count": 1,
+   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
+   "pushTitle": "New class at The Second City",
+   "recordName": "alert-8e71c639bca7a236f0e3ab8d3297766e",
+   "school": "second_city",
+   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
+  },
+  {
+   "categories": [
+    "all"
+   ],
+   "category": "all",
+   "classIDs": "second_city/46992",
+   "count": 1,
+   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
+   "pushTitle": "New class at The Second City",
+   "recordName": "alert-6375fbd90775347a9e268262ea5ce020",
+   "school": "second_city",
+   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
+  },
+  {
+   "categories": [
+    "all"
+   ],
+   "category": "all",
+   "classIDs": "second_city/46988",
+   "count": 1,
+   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
+   "pushTitle": "New class at The Second City",
+   "recordName": "alert-e7f6528ef7317b1325781cd45637b2ce",
+   "school": "second_city",
+   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
+  },
+  {
+   "categories": [
+    "all"
+   ],
+   "category": "all",
+   "classIDs": "second_city/46989",
+   "count": 1,
+   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
+   "pushTitle": "New class at The Second City",
+   "recordName": "alert-612cf66ea37631066682d6c102055167",
+   "school": "second_city",
+   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
+  },
+  {
+   "categories": [
+    "all"
+   ],
+   "category": "all",
+   "classIDs": "second_city/46990",
+   "count": 1,
+   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
+   "pushTitle": "New class at The Second City",
+   "recordName": "alert-23d6b7abf1534dc62d1238a392358040",
+   "school": "second_city",
+   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
+  }
+ ],
  "annoyance": {
+  "gone": {
+   "annoyance/ap2-mondays-with-johanna-medrano-t127": "2026-12-29T00:38:16.764450+00:00"
+  },
   "ids": [
    "annoyance/ap1-mondays-with-jillian-mueller-t127",
    "annoyance/ap1-sundays-with-jillian-mueller-t127",
    "annoyance/ap1-thursdays-with-jeff-quintana-t127",
    "annoyance/ap1-tuesdays-with-greg-lovelace-t127",
    "annoyance/ap1-wednesdays-with-jeff-quintana-t127",
-   "annoyance/ap2-mondays-with-johanna-medrano-t127",
+   "annoyance/ap2-mondays-with-tbd-t127-3c37dd43-cc64-4167-bcb0-6ec8a61518f2",
    "annoyance/ap2-sundays-with-justin-swinson-t127",
    "annoyance/ap2-thursdays-with-cassidy-russell-t127",
    "annoyance/ap2-tuesdays-with-megan-johns-t127",
@@ -45,7 +147,8 @@
    "annoyance/variety-alternative-comedy-saturdays-with-danny-wightkin-t127",
    "annoyance/workshop-drop-in-improv-classes"
   ],
-  "updated": "2026-12-28T13:11:51.353985+00:00"
+  "new_at": "2026-12-29T00:38:16.764450+00:00",
+  "updated": "2026-12-29T00:38:16.764450+00:00"
  },
  "brooklyn_cc": {
   "ids": [
@@ -106,7 +209,7 @@
    "brooklyn_cc/20556"
   ],
   "new_at": "2026-12-22T21:29:40.961063+00:00",
-  "updated": "2026-12-28T13:11:51.353985+00:00"
+  "updated": "2026-12-29T00:38:16.764450+00:00"
  },
  "io_chicago": {
   "ids": [
@@ -169,14 +272,14 @@
    "io_chicago/winter-one-week-intensive-2027",
    "io_chicago/workshop-playing-with-your-body-with-mike-geraghty"
   ],
-  "updated": "2026-12-28T13:11:51.353985+00:00"
+  "updated": "2026-12-29T00:38:16.764450+00:00"
  },
  "logan_square": {
   "ids": [
    "logan_square/lsi-level-1-winter-intensive-2027",
    "logan_square/smallprov-workshop-with-kennedy-baldwin"
   ],
-  "updated": "2026-12-28T13:11:51.353985+00:00"
+  "updated": "2026-12-29T00:38:16.764450+00:00"
  },
  "magnet": {
   "ids": [
@@ -233,12 +336,13 @@
    "magnet/12106",
    "magnet/12109"
   ],
-  "updated": "2026-12-28T13:11:51.353985+00:00"
+  "updated": "2026-12-29T00:38:16.764450+00:00"
  },
  "second_city": {
   "gone": {
    "second_city/46824": "2026-12-22T21:29:40.961063+00:00",
    "second_city/46831": "2026-12-21T21:18:29.116839+00:00",
+   "second_city/46849": "2026-12-29T00:38:16.764450+00:00",
    "second_city/46932": "2026-12-21T21:18:29.116839+00:00"
   },
   "ids": [
@@ -299,7 +403,6 @@
    "second_city/46844",
    "second_city/46845",
    "second_city/46847",
-   "second_city/46849",
    "second_city/46851",
    "second_city/46853",
    "second_city/46854",
@@ -357,6 +460,11 @@
    "second_city/46982",
    "second_city/46983",
    "second_city/46987",
+   "second_city/46988",
+   "second_city/46989",
+   "second_city/46990",
+   "second_city/46991",
+   "second_city/46992",
    "second_city/47000",
    "second_city/47001",
    "second_city/47002",
@@ -370,8 +478,8 @@
    "second_city/47023",
    "second_city/47024"
   ],
-  "new_at": "2026-12-21T21:18:29.116839+00:00",
-  "updated": "2026-12-28T13:11:51.353985+00:00"
+  "new_at": "2026-12-29T00:38:16.764450+00:00",
+  "updated": "2026-12-29T00:38:16.764450+00:00"
  },
  "ucb_la": {
   "ids": [
@@ -458,7 +566,7 @@
    "section-writing-for-animated-television-atv-016",
    "section-writing-for-animated-television-atv-017"
   ],
-  "updated": "2026-12-28T13:11:40.986483+00:00"
+  "updated": "2026-12-29T00:37:59.340401+00:00"
  },
  "ucb_ny": {
   "ids": [
@@ -551,7 +659,7 @@
    "section-tell-more-stories-you-love-to-tell-mstory-001",
    "section-write-to-shoot-writing-the-short-film-script-youll-actually-make-wts-4"
   ],
-  "updated": "2026-12-28T13:11:40.986483+00:00"
+  "updated": "2026-12-29T00:37:59.340401+00:00"
  },
  "ucb_online": {
   "ids": [
@@ -576,7 +684,7 @@
    "section-online-sketch-101-os101-120",
    "section-online-sketch-201-os201-036"
   ],
-  "updated": "2026-12-28T13:11:40.986483+00:00"
+  "updated": "2026-12-29T00:37:59.340401+00:00"
  },
  "wgis_la": {
   "ids": [
@@ -612,12 +720,14 @@
    "wgis_la/1975"
   ],
   "new_at": "2026-12-27T20:41:42.510202+00:00",
-  "updated": "2026-12-28T13:11:51.353985+00:00"
+  "updated": "2026-12-29T00:38:16.764450+00:00"
  },
  "wgis_ny": {
   "ids": [
-   "wgis_ny/1925"
+   "wgis_ny/1925",
+   "wgis_ny/1976"
   ],
-  "updated": "2026-12-28T13:11:51.353985+00:00"
+  "new_at": "2026-12-29T00:38:16.764450+00:00",
+  "updated": "2026-12-29T00:38:16.764450+00:00"
  }
 }
