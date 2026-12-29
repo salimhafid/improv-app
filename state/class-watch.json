@@ -3,99 +3,50 @@
   {
    "categories": [
     "all",
-    "instructor:shannon o neill",
-    "instructor:shannon o",
-    "instructor:o neill",
-    "instructor:shannon",
-    "instructor:o",
-    "instructor:neill"
+    "instructor:adam wade",
+    "instructor:adam",
+    "instructor:wade"
    ],
    "category": "all",
-   "classIDs": "wgis_ny/1976",
+   "classIDs": "magnet/12110",
    "count": 1,
-   "pushBody": "Personal Notes\nShannon O'Neill",
-   "pushTitle": "New class at WGIS New York",
-   "recordName": "alert-5f980568286c26789e616fd591894f0b",
-   "school": "wgis_ny",
-   "url": "https://www.wgimprovschool.com/workshop/view/1976"
+   "pushBody": "Storytelling Level Three\nAdam Wade\nStorytelling",
+   "pushTitle": "New class at Magnet Theater",
+   "recordName": "alert-952e4c4d85d9e2bd75050341bc5a2509",
+   "school": "magnet",
+   "url": "https://magnettheater.com/class/all-classes-in-session/12110/"
   },
   {
    "categories": [
-    "all"
+    "all",
+    "instructor:adam wade",
+    "instructor:adam",
+    "instructor:wade"
    ],
    "category": "all",
-   "classIDs": "annoyance/ap2-mondays-with-tbd-t127-3c37dd43-cc64-4167-bcb0-6ec8a61518f2",
+   "classIDs": "magnet/12111",
    "count": 1,
-   "pushBody": "AP2 - Mondays with TBD T127\nAP2",
-   "pushTitle": "New class at The Annoyance",
-   "recordName": "alert-544debaed73143a067a0b58a02d6da45",
-   "school": "annoyance",
-   "url": "https://www.crowdwork.com/e/ap2-mondays-with-tbd-t127-3c37dd43-cc64-4167-bcb0-6ec8a61518f2"
+   "pushBody": "Storytelling Level One\nAdam Wade\nStorytelling",
+   "pushTitle": "New class at Magnet Theater",
+   "recordName": "alert-36ef13df5818f4b8f7e15e24f54e24fa",
+   "school": "magnet",
+   "url": "https://magnettheater.com/class/all-classes-in-session/12111/"
   },
   {
    "categories": [
-    "all"
+    "all",
+    "instructor:adam wade",
+    "instructor:adam",
+    "instructor:wade"
    ],
    "category": "all",
-   "classIDs": "second_city/46991",
+   "classIDs": "magnet/12112",
    "count": 1,
-   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
-   "pushTitle": "New class at The Second City",
-   "recordName": "alert-8e71c639bca7a236f0e3ab8d3297766e",
-   "school": "second_city",
-   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
-  },
-  {
-   "categories": [
-    "all"
-   ],
-   "category": "all",
-   "classIDs": "second_city/46992",
-   "count": 1,
-   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
-   "pushTitle": "New class at The Second City",
-   "recordName": "alert-6375fbd90775347a9e268262ea5ce020",
-   "school": "second_city",
-   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
-  },
-  {
-   "categories": [
-    "all"
-   ],
-   "category": "all",
-   "classIDs": "second_city/46988",
-   "count": 1,
-   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
-   "pushTitle": "New class at The Second City",
-   "recordName": "alert-e7f6528ef7317b1325781cd45637b2ce",
-   "school": "second_city",
-   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
-  },
-  {
-   "categories": [
-    "all"
-   ],
-   "category": "all",
-   "classIDs": "second_city/46989",
-   "count": 1,
-   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
-   "pushTitle": "New class at The Second City",
-   "recordName": "alert-612cf66ea37631066682d6c102055167",
-   "school": "second_city",
-   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
-  },
-  {
-   "categories": [
-    "all"
-   ],
-   "category": "all",
-   "classIDs": "second_city/46990",
-   "count": 1,
-   "pushBody": "Coached Ensemble Auditions\nAuditions & Opportunities",
-   "pushTitle": "New class at The Second City",
-   "recordName": "alert-23d6b7abf1534dc62d1238a392358040",
-   "school": "second_city",
-   "url": "https://www.secondcity.com/classes/chicago/auditions-opportunities/coached-ensembles-chi"
+   "pushBody": "Storytelling Level One\nAdam Wade\nStorytelling",
+   "pushTitle": "New class at Magnet Theater",
+   "recordName": "alert-671c3861bbc5277edebd575543db17b3",
+   "school": "magnet",
+   "url": "https://magnettheater.com/class/all-classes-in-session/12112/"
   }
  ],
  "annoyance": {
@@ -148,7 +99,7 @@
    "annoyance/workshop-drop-in-improv-classes"
   ],
   "new_at": "2026-12-29T00:38:16.764450+00:00",
-  "updated": "2026-12-29T00:38:16.764450+00:00"
+  "updated": "2026-12-29T12:36:10.024302+00:00"
  },
  "brooklyn_cc": {
   "ids": [
@@ -209,7 +160,7 @@
    "brooklyn_cc/20556"
   ],
   "new_at": "2026-12-22T21:29:40.961063+00:00",
-  "updated": "2026-12-29T00:38:16.764450+00:00"
+  "updated": "2026-12-29T12:36:10.024302+00:00"
  },
  "io_chicago": {
   "ids": [
@@ -272,14 +223,14 @@
    "io_chicago/winter-one-week-intensive-2027",
    "io_chicago/workshop-playing-with-your-body-with-mike-geraghty"
   ],
-  "updated": "2026-12-29T00:38:16.764450+00:00"
+  "updated": "2026-12-29T12:36:10.024302+00:00"
  },
  "logan_square": {
   "ids": [
    "logan_square/lsi-level-1-winter-intensive-2027",
    "logan_square/smallprov-workshop-with-kennedy-baldwin"
   ],
-  "updated": "2026-12-29T00:38:16.764450+00:00"
+  "updated": "2026-12-29T12:36:10.024302+00:00"
  },
  "magnet": {
   "ids": [
@@ -334,9 +285,13 @@
    "magnet/12104",
    "magnet/12105",
    "magnet/12106",
-   "magnet/12109"
+   "magnet/12109",
+   "magnet/12110",
+   "magnet/12111",
+   "magnet/12112"
   ],
-  "updated": "2026-12-29T00:38:16.764450+00:00"
+  "new_at": "2026-12-29T12:36:10.024302+00:00",
+  "updated": "2026-12-29T12:36:10.024302+00:00"
  },
  "second_city": {
   "gone": {
@@ -479,7 +434,7 @@
    "second_city/47024"
   ],
   "new_at": "2026-12-29T00:38:16.764450+00:00",
-  "updated": "2026-12-29T00:38:16.764450+00:00"
+  "updated": "2026-12-29T12:36:10.024302+00:00"
  },
  "ucb_la": {
   "ids": [
@@ -566,7 +521,7 @@
    "section-writing-for-animated-television-atv-016",
    "section-writing-for-animated-television-atv-017"
   ],
-  "updated": "2026-12-29T00:37:59.340401+00:00"
+  "updated": "2026-12-29T12:36:03.919118+00:00"
  },
  "ucb_ny": {
   "ids": [
@@ -659,7 +614,7 @@
    "section-tell-more-stories-you-love-to-tell-mstory-001",
    "section-write-to-shoot-writing-the-short-film-script-youll-actually-make-wts-4"
   ],
-  "updated": "2026-12-29T00:37:59.340401+00:00"
+  "updated": "2026-12-29T12:36:03.919118+00:00"
  },
  "ucb_online": {
   "ids": [
@@ -684,7 +639,7 @@
    "section-online-sketch-101-os101-120",
    "section-online-sketch-201-os201-036"
   ],
-  "updated": "2026-12-29T00:37:59.340401+00:00"
+  "updated": "2026-12-29T12:36:03.919118+00:00"
  },
  "wgis_la": {
   "ids": [
@@ -720,7 +675,7 @@
    "wgis_la/1975"
   ],
   "new_at": "2026-12-27T20:41:42.510202+00:00",
-  "updated": "2026-12-29T00:38:16.764450+00:00"
+  "updated": "2026-12-29T12:36:10.024302+00:00"
  },
  "wgis_ny": {
   "ids": [
@@ -728,6 +683,6 @@
    "wgis_ny/1976"
   ],
   "new_at": "2026-12-29T00:38:16.764450+00:00",
-  "updated": "2026-12-29T00:38:16.764450+00:00"
+  "updated": "2026-12-29T12:36:10.024302+00:00"
  }
 }
