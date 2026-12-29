@@ -2,51 +2,36 @@
  "_pending_alerts": [
   {
    "categories": [
-    "all",
-    "instructor:adam wade",
-    "instructor:adam",
-    "instructor:wade"
+    "improv_core",
+    "instructor:caroline cotter",
+    "instructor:caroline",
+    "instructor:cotter"
    ],
-   "category": "all",
-   "classIDs": "magnet/12110",
+   "category": "improv_core",
+   "classIDs": "ucb_la/section-improv-301-i301-367",
    "count": 1,
-   "pushBody": "Storytelling Level Three\nAdam Wade\nStorytelling",
-   "pushTitle": "New class at Magnet Theater",
-   "recordName": "alert-952e4c4d85d9e2bd75050341bc5a2509",
-   "school": "magnet",
-   "url": "https://magnettheater.com/class/all-classes-in-session/12110/"
+   "pushBody": "Improv 301\nCaroline Cotter\nImprov 301: Harold Structure inten\u2026",
+   "pushTitle": "New class at UCB Los Angeles",
+   "recordName": "alert-20289ca0bd7efd22bed139f468122407",
+   "school": "ucb_la",
+   "url": "https://ucbcomedy.com/course/improv-301-i301/367/"
   },
   {
    "categories": [
-    "all",
-    "instructor:adam wade",
-    "instructor:adam",
-    "instructor:wade"
+    "musical_improv",
+    "intensives",
+    "instructor:andrew young",
+    "instructor:andrew",
+    "instructor:young"
    ],
-   "category": "all",
-   "classIDs": "magnet/12111",
+   "category": "musical_improv",
+   "classIDs": "ucb_la/section-advanced-performance-musical-improv-the-rom-com-apmirc-1",
    "count": 1,
-   "pushBody": "Storytelling Level One\nAdam Wade\nStorytelling",
-   "pushTitle": "New class at Magnet Theater",
-   "recordName": "alert-36ef13df5818f4b8f7e15e24f54e24fa",
-   "school": "magnet",
-   "url": "https://magnettheater.com/class/all-classes-in-session/12111/"
-  },
-  {
-   "categories": [
-    "all",
-    "instructor:adam wade",
-    "instructor:adam",
-    "instructor:wade"
-   ],
-   "category": "all",
-   "classIDs": "magnet/12112",
-   "count": 1,
-   "pushBody": "Storytelling Level One\nAdam Wade\nStorytelling",
-   "pushTitle": "New class at Magnet Theater",
-   "recordName": "alert-671c3861bbc5277edebd575543db17b3",
-   "school": "magnet",
-   "url": "https://magnettheater.com/class/all-classes-in-session/12112/"
+   "pushBody": "Advanced Performance Musical Im\u2026\nAndrew Young\nMusical Improv intensive",
+   "pushTitle": "New class at UCB Los Angeles",
+   "recordName": "alert-242828f7cfc3c525d6d3f5088c4870f9",
+   "school": "ucb_la",
+   "url": "https://ucbcomedy.com/course/advanced-performance-musical-improv-the-rom-com-apmirc/1/"
   }
  ],
  "annoyance": {
@@ -99,7 +84,7 @@
    "annoyance/workshop-drop-in-improv-classes"
   ],
   "new_at": "2026-12-29T00:38:16.764450+00:00",
-  "updated": "2026-12-29T12:36:10.024302+00:00"
+  "updated": "2026-12-29T22:15:19.556813+00:00"
  },
  "brooklyn_cc": {
   "ids": [
@@ -160,7 +145,7 @@
    "brooklyn_cc/20556"
   ],
   "new_at": "2026-12-22T21:29:40.961063+00:00",
-  "updated": "2026-12-29T12:36:10.024302+00:00"
+  "updated": "2026-12-29T22:15:19.556813+00:00"
  },
  "io_chicago": {
   "ids": [
@@ -223,14 +208,14 @@
    "io_chicago/winter-one-week-intensive-2027",
    "io_chicago/workshop-playing-with-your-body-with-mike-geraghty"
   ],
-  "updated": "2026-12-29T12:36:10.024302+00:00"
+  "updated": "2026-12-29T22:15:19.556813+00:00"
  },
  "logan_square": {
   "ids": [
    "logan_square/lsi-level-1-winter-intensive-2027",
    "logan_square/smallprov-workshop-with-kennedy-baldwin"
   ],
-  "updated": "2026-12-29T12:36:10.024302+00:00"
+  "updated": "2026-12-29T22:15:19.556813+00:00"
  },
  "magnet": {
   "ids": [
@@ -291,7 +276,7 @@
    "magnet/12112"
   ],
   "new_at": "2026-12-29T12:36:10.024302+00:00",
-  "updated": "2026-12-29T12:36:10.024302+00:00"
+  "updated": "2026-12-29T22:15:19.556813+00:00"
  },
  "second_city": {
   "gone": {
@@ -434,11 +419,12 @@
    "second_city/47024"
   ],
   "new_at": "2026-12-29T00:38:16.764450+00:00",
-  "updated": "2026-12-29T12:36:10.024302+00:00"
+  "updated": "2026-12-29T22:15:19.556813+00:00"
  },
  "ucb_la": {
   "ids": [
    "section-acting-for-sketch-actsk-33",
+   "section-advanced-performance-musical-improv-the-rom-com-apmirc-1",
    "section-advanced-rep-camp-rc-051",
    "section-advanced-rep-camp-rc-052",
    "section-advanced-rep-camp-rc-57",
@@ -491,6 +477,7 @@
    "section-improv-301-i301-358",
    "section-improv-301-i301-361",
    "section-improv-301-i301-363",
+   "section-improv-301-i301-367",
    "section-improv-301-i301-370",
    "section-improv-301-i301-371",
    "section-improv-401-i401-248",
@@ -521,7 +508,8 @@
    "section-writing-for-animated-television-atv-016",
    "section-writing-for-animated-television-atv-017"
   ],
-  "updated": "2026-12-29T12:36:03.919118+00:00"
+  "new_at": "2026-12-29T22:14:59.969378+00:00",
+  "updated": "2026-12-29T22:14:59.969378+00:00"
  },
  "ucb_ny": {
   "ids": [
@@ -614,7 +602,7 @@
    "section-tell-more-stories-you-love-to-tell-mstory-001",
    "section-write-to-shoot-writing-the-short-film-script-youll-actually-make-wts-4"
   ],
-  "updated": "2026-12-29T12:36:03.919118+00:00"
+  "updated": "2026-12-29T22:14:59.969378+00:00"
  },
  "ucb_online": {
   "ids": [
@@ -639,7 +627,7 @@
    "section-online-sketch-101-os101-120",
    "section-online-sketch-201-os201-036"
   ],
-  "updated": "2026-12-29T12:36:03.919118+00:00"
+  "updated": "2026-12-29T22:14:59.969378+00:00"
  },
  "wgis_la": {
   "ids": [
@@ -675,7 +663,7 @@
    "wgis_la/1975"
   ],
   "new_at": "2026-12-27T20:41:42.510202+00:00",
-  "updated": "2026-12-29T12:36:10.024302+00:00"
+  "updated": "2026-12-29T22:15:19.556813+00:00"
  },
  "wgis_ny": {
   "ids": [
@@ -683,6 +671,6 @@
    "wgis_ny/1976"
   ],
   "new_at": "2026-12-29T00:38:16.764450+00:00",
-  "updated": "2026-12-29T12:36:10.024302+00:00"
+  "updated": "2026-12-29T22:15:19.556813+00:00"
  }
 }
