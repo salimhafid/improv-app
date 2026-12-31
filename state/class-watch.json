@@ -1,22 +1,4 @@
 {
- "_pending_alerts": [
-  {
-   "categories": [
-    "all",
-    "instructor:johanna medrano",
-    "instructor:johanna",
-    "instructor:medrano"
-   ],
-   "category": "all",
-   "classIDs": "annoyance/ap2-mondays-with-johanna-medrano-t127-33cf675d-0a90-4d75-bb00-890b50215518",
-   "count": 1,
-   "pushBody": "AP2 - Mondays with Johanna Med\u2026\nJohanna Medrano\nAP2",
-   "pushTitle": "New class at The Annoyance",
-   "recordName": "alert-853bc8a1b8f41fd6c0f3db9d270ee00a",
-   "school": "annoyance",
-   "url": "https://www.crowdwork.com/e/ap2-mondays-with-johanna-medrano-t127-33cf675d-0a90-4d75-bb00-890b50215518"
-  }
- ],
  "annoyance": {
   "gone": {
    "annoyance/ap2-mondays-with-johanna-medrano-t127": "2026-12-29T00:38:16.764450+00:00",
@@ -68,7 +50,7 @@
    "annoyance/workshop-drop-in-improv-classes"
   ],
   "new_at": "2026-12-30T22:07:51.112700+00:00",
-  "updated": "2026-12-30T22:07:51.112700+00:00"
+  "updated": "2026-12-31T12:22:32.614133+00:00"
  },
  "brooklyn_cc": {
   "gone": {
@@ -131,7 +113,7 @@
    "brooklyn_cc/20544"
   ],
   "new_at": "2026-12-22T21:29:40.961063+00:00",
-  "updated": "2026-12-30T22:07:51.112700+00:00"
+  "updated": "2026-12-31T12:22:32.614133+00:00"
  },
  "io_chicago": {
   "ids": [
@@ -194,14 +176,14 @@
    "io_chicago/winter-one-week-intensive-2027",
    "io_chicago/workshop-playing-with-your-body-with-mike-geraghty"
   ],
-  "updated": "2026-12-30T22:07:51.112700+00:00"
+  "updated": "2026-12-31T12:22:32.614133+00:00"
  },
  "logan_square": {
   "ids": [
    "logan_square/lsi-level-1-winter-intensive-2027",
    "logan_square/smallprov-workshop-with-kennedy-baldwin"
   ],
-  "updated": "2026-12-30T22:07:51.112700+00:00"
+  "updated": "2026-12-31T12:22:32.614133+00:00"
  },
  "magnet": {
   "ids": [
@@ -262,7 +244,7 @@
    "magnet/12112"
   ],
   "new_at": "2026-12-29T12:36:10.024302+00:00",
-  "updated": "2026-12-30T22:07:51.112700+00:00"
+  "updated": "2026-12-31T12:22:32.614133+00:00"
  },
  "second_city": {
   "gone": {
@@ -405,7 +387,7 @@
    "second_city/47024"
   ],
   "new_at": "2026-12-29T00:38:16.764450+00:00",
-  "updated": "2026-12-30T22:07:51.112700+00:00"
+  "updated": "2026-12-31T12:22:32.614133+00:00"
  },
  "ucb_la": {
   "ids": [
@@ -495,7 +477,7 @@
    "section-writing-for-animated-television-atv-017"
   ],
   "new_at": "2026-12-29T22:14:59.969378+00:00",
-  "updated": "2026-12-30T22:07:38.474025+00:00"
+  "updated": "2026-12-31T12:22:25.443048+00:00"
  },
  "ucb_ny": {
   "ids": [
@@ -590,7 +572,7 @@
    "section-write-to-shoot-writing-the-short-film-script-youll-actually-make-wts-4"
   ],
   "new_at": "2026-12-30T11:54:43.765851+00:00",
-  "updated": "2026-12-30T22:07:38.474025+00:00"
+  "updated": "2026-12-31T12:22:25.443048+00:00"
  },
  "ucb_online": {
   "ids": [
@@ -615,7 +597,7 @@
    "section-online-sketch-101-os101-120",
    "section-online-sketch-201-os201-036"
   ],
-  "updated": "2026-12-30T22:07:38.474025+00:00"
+  "updated": "2026-12-31T12:22:25.443048+00:00"
  },
  "wgis_la": {
   "ids": [
@@ -651,7 +633,7 @@
    "wgis_la/1975"
   ],
   "new_at": "2026-12-27T20:41:42.510202+00:00",
-  "updated": "2026-12-30T22:07:51.112700+00:00"
+  "updated": "2026-12-31T12:22:32.614133+00:00"
  },
  "wgis_ny": {
   "ids": [
@@ -659,6 +641,6 @@
    "wgis_ny/1976"
   ],
   "new_at": "2026-12-29T00:38:16.764450+00:00",
-  "updated": "2026-12-30T22:07:51.112700+00:00"
+  "updated": "2026-12-31T12:22:32.614133+00:00"
  }
 }
